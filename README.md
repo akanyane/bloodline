@@ -1,44 +1,56 @@
 # Bloodline
 
-Chat web em tempo real, com salas e contas, escrito em [Blood](https://github.com/anomalyco/blood). O histórico fica em SQLite, pelo `bsqlite`, a implementação de SQLite feita em Blood.
+A live web chat with rooms and accounts, written in [Blood](https://github.com/anomalyco/blood). History is stored in SQLite through `bsqlite`, the SQLite implementation written in Blood.
 
-## Rodar
+The server uses only Blood's own packages. The page is plain HTML, CSS and JavaScript compiled into the program, with no frameworks or downloads.
 
-Precisa do Blood 0.0.23 e do Clang 16+.
+## Run it
+
+You need Blood 0.0.23 and Clang 16 or newer.
 
 ```sh
 blood build -o ./bloodline
 ./bloodline
 ```
 
-Abra http://127.0.0.1:8181 e crie uma conta. Evite `blood run` com senhas reais: ele usa o modo de desenvolvimento, em que o Blood não testa a proteção da criptografia.
+Open http://127.0.0.1:8181 and create an account. Avoid `blood run` with real passwords: it makes a development build, where Blood doesn't test its cryptography's protections.
 
-| Variável | Padrão | Uso |
+| Variable | Default | Use |
 |---|---|---|
-| `BLOODLINE_PORT` | `8181` | Porta, só em `127.0.0.1` |
-| `BLOODLINE_DB` | `bloodline.db` | Arquivo do banco |
+| `BLOODLINE_PORT` | `8181` | Port, on `127.0.0.1` only |
+| `BLOODLINE_DB` | `bloodline.db` | Database file |
 
-Prefira `127.0.0.1` a `localhost`: o navegador envia para `localhost` os cookies de todos os seus projetos locais e, acima de 8 KB, o servidor recusa a requisição (erro 431).
+Use `127.0.0.1` rather than `localhost`. Browsers send `localhost` the cookies of all your local projects, and the server refuses requests with more than 8 KB of headers (error 431).
 
-## Código
+## Code
 
-| Arquivo | Conteúdo |
+| File | Contents |
 |---|---|
-| `main.blood` | Configuração e início do servidor |
-| `web.blood` | Rotas HTTP e eventos ao vivo (SSE) |
-| `auth.blood` | Contas, senhas e sessões |
-| `store.blood` | Tabelas e consultas |
-| `assets.blood` | HTML, CSS e JavaScript da página |
-| `web_tests.blood` | Testes |
+| `main.blood` | Settings and server start |
+| `web.blood` | HTTP routes and live events (SSE) |
+| `auth.blood` | Accounts, passwords and sessions |
+| `store.blood` | Tables and queries |
+| `assets.blood` | The page's HTML, CSS and JavaScript |
+| `web_tests.blood` | Tests |
 
-## Contas
+Before you commit, run `blood check`, `blood lint` and `blood test`.
 
-- As senhas são guardadas com Argon2id e um sal por conta.
-- A sessão dura 30 dias, em um cookie `HttpOnly`. O banco guarda só o hash do token.
-- Depois de 5 senhas erradas seguidas, a conta espera 30 segundos.
+## Accounts
 
-## Limites
+- Passwords are stored with Argon2id and a salt per account.
+- Sessions last 30 days, in an `HttpOnly` cookie. The database keeps only a hash of the token.
+- After 5 wrong passwords in a row, an account waits 30 seconds.
 
-- Qualquer pessoa com acesso ao servidor pode criar uma conta e ler todas as salas.
-- Não há recuperação nem troca de senha.
-- Não exponha o servidor à internet: ele não usa HTTPS, e a criptografia do Blood ainda não foi auditada.
+## Releases
+
+[Release Please](https://github.com/googleapis/release-please) keeps a release pull request open with the next version and changelog. Merging it tags the version and publishes a GitHub release.
+
+It reads [Conventional Commits](https://www.conventionalcommits.org): `fix:` raises the patch version, `feat:` the minor version, and `feat!:` marks a breaking change. Other commit messages don't trigger a release.
+
+On GitHub, first turn on **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests**.
+
+## Limits
+
+- Anyone who can reach the server can create an account and read every room.
+- Passwords can't be changed or recovered.
+- Don't put the server on the internet: it has no HTTPS, and Blood's cryptography is unaudited.

@@ -1,163 +1,287 @@
 /// The browser side, compiled into the program so it ships as one file.
+/// Everything here is written by hand: no frameworks, web fonts or other downloads.
 namespace bloodline.assets
 
-pub const PAGE: str = r#"<!doctype html>
-<html lang="pt-BR">
+pub const ICON: str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<rect width="32" height="32" rx="8" fill="#b3152f"/>
+<path d="M11 4v24M11 11c0 6 10 3 10 10v7" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="11" cy="10" r="3.5" fill="#fff"/><circle cx="21" cy="21" r="3.5" fill="#fff"/>
+</svg>
+"##
+
+pub const PAGE: str = r##"<!doctype html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bloodline</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 </head>
 <body>
-<form id="login" hidden>
-  <h1>Bloodline</h1>
-  <label for="name">Nome de usuário</label>
-  <input id="name" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="name-hint" required>
-  <small id="name-hint">Letras minúsculas sem acento, números e hífen.</small>
-  <label for="password">Senha</label>
-  <input id="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" aria-describedby="password-hint" required>
-  <small id="password-hint">Pelo menos 8 caracteres.</small>
-  <p id="login-error" role="alert" hidden></p>
-  <div class="row">
-    <button value="login">Entrar</button>
-    <button value="register" class="quiet">Criar conta</button>
+
+<div id="welcome" hidden>
+  <div class="cover">
+    <svg viewBox="0 0 600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+        <path d="M180 -10V910"/>
+        <path d="M180 120c0 110 170 60 170 190v600"/>
+        <path d="M350 400c0 110 150 70 150 190v320"/>
+        <path d="M180 330c0 90-110 60-110 160v420"/>
+        <path d="M350 310c0-140 170-90 170-240v-80"/>
+      </g>
+      <g fill="currentColor">
+        <circle cx="180" cy="110" r="13"/><circle cx="180" cy="320" r="13"/><circle cx="350" cy="310" r="13"/>
+        <circle cx="350" cy="395" r="9"/><circle cx="70" cy="500" r="13"/><circle cx="500" cy="600" r="13"/>
+        <circle cx="520" cy="70" r="13"/><circle cx="180" cy="560" r="9"/><circle cx="350" cy="640" r="9"/>
+      </g>
+    </svg>
+    <p>Conversations that keep their thread.</p>
   </div>
-</form>
-<div id="chat" hidden>
-<aside>
-  <h1>Bloodline</h1>
-  <nav id="rooms" aria-label="Salas"></nav>
-  <form id="new-room">
-    <label for="room-name">Nova sala</label>
-    <div class="row">
-      <input id="room-name" maxlength="32" autocomplete="off" placeholder="ex.: jogos" required>
-      <button>Entrar</button>
-    </div>
+  <form id="login">
+    <p class="wordmark">Bloodline</p>
+    <h1 id="login-title">Log in</h1>
+    <label for="name">Username</label>
+    <input id="name" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="name-hint" required>
+    <small id="name-hint" hidden>Lowercase letters, numbers and hyphens.</small>
+    <label for="password">Password</label>
+    <input id="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" aria-describedby="password-hint" required>
+    <small id="password-hint" hidden>At least 8 characters.</small>
+    <p id="login-error" class="error" role="alert" hidden></p>
+    <button id="login-submit" class="primary">Log in</button>
+    <p class="switch"><span id="switch-text">New here?</span> <button id="switch" type="button" class="link">Create an account</button></p>
   </form>
-  <div class="account"><strong id="me"></strong><button id="logout" type="button" class="quiet">Sair</button></div>
-</aside>
-<main>
-  <header>
-    <h2 id="title"></h2>
-    <span id="status" role="status">Conectando…</span>
-  </header>
-  <ol id="messages" aria-live="polite"></ol>
-  <p id="error" role="alert" hidden></p>
-  <form id="composer">
-    <div class="row">
-      <input id="body" maxlength="1000" autocomplete="off" aria-label="Mensagem" placeholder="Escreva uma mensagem" required>
-      <button>Enviar</button>
-    </div>
-  </form>
-</main>
 </div>
+
+<div id="chat" hidden>
+  <aside id="sidebar" popover>
+    <p class="wordmark">Bloodline</p>
+    <h2 id="rooms-title">Rooms</h2>
+    <nav id="rooms" aria-labelledby="rooms-title"></nav>
+    <form id="new-room">
+      <input id="room-name" maxlength="32" autocomplete="off" aria-label="Room to join or create" placeholder="Join or create a room" required>
+      <button class="icon" aria-label="Go to room">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </form>
+    <div class="account">
+      <span id="my-avatar" class="avatar" aria-hidden="true"></span>
+      <strong id="me"></strong>
+      <button id="logout" type="button" class="icon" aria-label="Log out" title="Log out">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg>
+      </button>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <button id="menu" class="icon" popovertarget="sidebar" aria-label="Rooms and account">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <h1 id="title"></h1>
+      <span id="status" role="status" data-state="wait">Connecting</span>
+    </header>
+    <div class="scroll" id="scroll" tabindex="0" aria-label="Messages">
+      <ol id="messages" role="log"></ol>
+      <div id="empty" hidden>
+        <h2>Nothing here yet</h2>
+        <p>Say something and start this room&rsquo;s line.</p>
+      </div>
+    </div>
+    <div class="dock">
+      <button id="jump" type="button" hidden>New messages</button>
+      <p id="error" class="error" role="alert" hidden></p>
+      <form id="composer">
+        <textarea id="body" rows="1" maxlength="1000" aria-label="Message" required></textarea>
+        <button class="icon send" aria-label="Send" title="Send">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        </button>
+      </form>
+    </div>
+  </main>
+</div>
+
 </body>
 </html>
-"#
+"##
 
-pub const STYLE: str = r#":root {
+pub const STYLE: str = r##":root {
   color-scheme: light dark;
-  --bg: light-dark(#fbf8f7, #181314);
-  --panel: light-dark(#f2ebe9, #211a1b);
-  --text: light-dark(#2a1d1e, #f1e8e6);
-  --muted: light-dark(#75605f, #b09c9a);
-  --line: light-dark(#dfd2cf, #3a2e2f);
-  --accent: light-dark(#a3182c, #e0566a);
-  --on-accent: light-dark(#ffffff, #1d0c0f);
+  --bg: light-dark(#fffdfc, #130e10);
+  --surface: light-dark(#f8f1f0, #1a1316);
+  --raised: light-dark(#ffffff, #241a1e);
+  --hover: light-dark(#efe4e2, #2a1f23);
+  --text: light-dark(#261a1c, #f4ecea);
+  --muted: light-dark(#756163, #ad9b9d);
+  --line: light-dark(#e7dad8, #35282c);
+  --field-line: light-dark(#a08c8d, #7a666a);
+  --accent: light-dark(#b3152f, #f0647a);
+  --thread: light-dark(#e3a9b1, #6e2532);
+  --button: #b3152f;
+  --button-hover: #960f26;
+  --display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --radius: .75rem;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body {
-  margin: 0; height: 100dvh;
-  background: var(--bg); color: var(--text); font: 1rem/1.5 system-ui, sans-serif;
-}
-#chat { height: 100%; display: grid; grid-template-columns: 15rem minmax(0, 1fr); }
-#login { max-width: 22rem; margin: 0 auto; padding: 15vh 1rem 1rem; display: flex; flex-direction: column; gap: .4rem; }
-#login h1 { font-size: 1.75rem; margin-bottom: .75rem; }
-#login .row { margin-top: .75rem; }
-#login button { flex: 1; }
-#login-error { margin: .5rem 0 0; color: var(--accent); }
-.account { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-top: .75rem; border-top: 1px solid var(--line); }
-.account strong { overflow-wrap: anywhere; min-width: 0; }
-aside { display: flex; flex-direction: column; gap: 1rem; padding: 1rem; background: var(--panel); border-right: 1px solid var(--line); min-height: 0; }
-h1, h2 { margin: 0; line-height: 1.3; }
-h1 { font-size: 1.25rem; color: var(--accent); }
-h2 { font-size: 1.1rem; overflow-wrap: anywhere; }
-nav { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: .125rem; }
-nav a { padding: .4rem .6rem; border-radius: .4rem; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
-nav a:hover { background: var(--line); }
-nav a[aria-current] { background: var(--accent); color: var(--on-accent); }
-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 1rem; border-bottom: 1px solid var(--line); }
-#status, label, small, time { color: var(--muted); font-size: .875rem; }
-#messages { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 1rem; }
-#messages li { margin-bottom: .9rem; }
-#messages li.empty { color: var(--muted); }
-#messages p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-#messages strong { margin-right: .5rem; overflow-wrap: anywhere; }
-#messages .mine strong { color: var(--accent); }
-#error { margin: 0 1rem .5rem; color: var(--accent); }
-#composer { display: grid; gap: .5rem; padding: 1rem; border-top: 1px solid var(--line); }
-.row { display: flex; gap: .5rem; }
-.row input { flex: 1; min-width: 0; }
-input, button { font: inherit; padding: .5rem .7rem; border-radius: .4rem; border: 1px solid var(--line); }
-input { background: var(--bg); color: var(--text); }
-button { background: var(--accent); border-color: var(--accent); color: var(--on-accent); cursor: pointer; }
-button.quiet { background: transparent; border-color: var(--line); color: var(--text); }
-button:disabled { opacity: .6; cursor: default; }
+body { margin: 0; height: 100dvh; background: var(--bg); color: var(--text); font: 1rem/1.5 system-ui, sans-serif; }
+h1, h2, p { margin: 0; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; }
+button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (max-width: 40rem) {
-  #chat { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  aside { gap: .5rem; padding: .75rem 1rem; border-right: 0; border-bottom: 1px solid var(--line); }
-  nav { flex-direction: row; overflow-x: auto; }
-  nav a { white-space: nowrap; }
-  #new-room label { display: none; }
-  .account { padding-top: .5rem; }
-}
-"#
+svg { display: block; }
+.wordmark { font: 600 1.5rem/1.2 var(--display); color: var(--accent); letter-spacing: -.01em; }
+.error { color: var(--accent); font-size: .9375rem; }
+.icon { flex: none; width: 2.5rem; height: 2.5rem; display: grid; place-items: center; padding: 0; border-radius: .6rem; color: var(--muted); }
+.icon:hover { background: var(--hover); color: var(--text); }
+.icon svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+input, textarea { background: var(--raised); border: 1px solid var(--field-line); border-radius: .6rem; padding: .6rem .8rem; }
+::placeholder { color: var(--muted); opacity: 1; }
 
-pub const SCRIPT: str = r#"'use strict';
+/* Welcome */
+#welcome { min-height: 100%; display: grid; grid-template-columns: 1.1fr 1fr; }
+.cover { position: relative; overflow: hidden; background: #8f0f25; color: #fff; }
+.cover svg { position: absolute; inset: 0; width: 100%; height: 100%; color: #c93a51; mask-image: linear-gradient(#000 50%, transparent 78%); }
+.cover p { position: absolute; left: 3rem; right: 3rem; bottom: 3rem; max-width: 12em; font: 600 clamp(1.75rem, 3.4vw, 3rem)/1.12 var(--display); letter-spacing: -.02em; text-wrap: balance; }
+#login { align-self: center; justify-self: center; width: min(22rem, 100% - 2.5rem); padding: 2rem 0; display: flex; flex-direction: column; }
+#login h1 { margin: 2rem 0 .5rem; font: 600 2rem/1.2 var(--display); letter-spacing: -.02em; }
+#login label { margin: 1rem 0 .35rem; font-weight: 600; font-size: .9375rem; }
+#login small { margin-top: .35rem; color: var(--muted); font-size: .875rem; }
+#login .error { margin-top: 1rem; }
+.primary { margin-top: 1.5rem; padding: .7rem 1rem; border-radius: .6rem; background: var(--button); color: #fff; font-weight: 600; }
+.primary:hover:not(:disabled) { background: var(--button-hover); }
+.switch { margin-top: 1.25rem; color: var(--muted); }
+.link { padding: 0; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
+
+/* Sidebar */
+#chat { height: 100%; display: grid; grid-template-columns: 17rem minmax(0, 1fr); }
+#sidebar {
+  position: static; width: auto; height: auto; min-height: 0; margin: 0; padding: 1.25rem .75rem .75rem; border: 0; overflow: hidden;
+  display: flex; flex-direction: column; background: var(--surface); color: inherit;
+}
+#sidebar .wordmark { padding: 0 .75rem; }
+#sidebar h2 { margin: 1.75rem .75rem .4rem; font-size: .875rem; font-weight: 600; color: var(--muted); }
+#rooms { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+#rooms a { flex: none; padding: .45rem .75rem; border-radius: .6rem; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+#rooms a::before { content: "#"; margin-right: .5rem; color: var(--muted); }
+#rooms a:hover { background: var(--hover); }
+#rooms a[aria-current] { background: var(--button); color: #fff; font-weight: 600; }
+#rooms a[aria-current]::before { color: #ffd0d7; }
+#rooms a:focus-visible { outline-offset: -2px; }
+#new-room { display: flex; gap: .25rem; padding: .75rem 0; }
+#new-room input { flex: 1; min-width: 0; font-size: .9375rem; }
+.account { display: flex; align-items: center; gap: .65rem; padding: .75rem 0 0 .25rem; border-top: 1px solid var(--line); }
+.account strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Avatars */
+.avatar { flex: none; width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; background: oklch(.48 .1 var(--hue, 15)); }
+.hue-0 { --hue: 15; } .hue-1 { --hue: 45; } .hue-2 { --hue: 265; } .hue-3 { --hue: 160; }
+.hue-4 { --hue: 195; } .hue-5 { --hue: 240; } .hue-6 { --hue: 290; } .hue-7 { --hue: 335; }
+
+/* Conversation */
+main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: .75rem; padding: .9rem 1.5rem; border-bottom: 1px solid var(--line); }
+header h1 { flex: 1; min-width: 0; font: 600 1.375rem/1.3 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#menu { display: none; }
+#status { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .875rem; }
+#status::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: #c98a1b; }
+#status[data-state="live"]::before { background: #2f9e62; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.scroll:focus-visible { outline-offset: -2px; }
+#messages, #composer, .dock .error { width: 100%; max-width: 50rem; margin-inline: auto; }
+#messages { list-style: none; margin-block: 0; padding: 1.25rem 1.5rem; }
+#messages li { position: relative; padding: .15rem 0 .15rem 3.5rem; }
+/* The line that runs through every message. */
+#messages li::before { content: ""; position: absolute; left: calc(1.125rem - 1px); top: 0; bottom: 0; width: 2px; background: var(--thread); }
+#messages li:first-child::before { top: 1.25rem; }
+#messages li:last-child::before { bottom: auto; height: 1.25rem; }
+#messages li.first { margin-top: 0; padding-top: 1rem; }
+#messages li .avatar { position: absolute; left: 0; top: 1rem; box-shadow: 0 0 0 4px var(--bg); }
+#messages li.next::after { content: ""; position: absolute; left: calc(1.125rem - 4px); top: .7rem; width: 8px; height: 8px; border-radius: 50%; background: var(--thread); box-shadow: 0 0 0 3px var(--bg); }
+#messages li.day { padding: 1.25rem 0 .25rem 3.5rem; color: var(--muted); font-size: .875rem; font-weight: 600; }
+#messages .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; }
+#messages .meta strong { overflow-wrap: anywhere; }
+#messages .mine .meta strong { color: var(--accent); }
+time { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+#messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#messages li.new { animation: arrive .25s ease-out; }
+@keyframes arrive { from { opacity: 0; transform: translateY(.5rem); } }
+#empty { padding: 18vh 1.5rem 0; text-align: center; color: var(--muted); }
+#empty h2 { margin-bottom: .25rem; font: 600 1.5rem/1.3 var(--display); color: var(--text); }
+
+/* Composer */
+.dock { position: relative; padding: .5rem 1.5rem 1.25rem; }
+.dock .error { padding: 0 .25rem .5rem; }
+#composer { display: flex; align-items: flex-end; gap: .25rem; padding: .35rem; border: 1px solid var(--field-line); border-radius: 1.25rem; background: var(--raised); }
+#composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#composer textarea { flex: 1; min-width: 0; max-height: 10rem; padding: .5rem .8rem; border: 0; outline: 0; background: none; resize: none; field-sizing: content; }
+.send, .send:hover { border-radius: 50%; background: var(--button); color: #fff; }
+.send:hover:not(:disabled) { background: var(--button-hover); }
+#jump { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); padding: .4rem 1rem; border-radius: 2rem; background: var(--button); color: #fff; font-size: .9375rem; font-weight: 600; box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
+
+@media (max-width: 48rem) {
+  #welcome { grid-template-columns: 1fr; grid-template-rows: 30vh 1fr; }
+  .cover svg { mask-image: linear-gradient(#000 25%, transparent 65%); }
+  .cover p { left: 1.25rem; right: 1.25rem; bottom: 1.25rem; }
+  #login { align-self: start; }
+  #login h1 { margin-top: 1rem; }
+  #chat { grid-template-columns: minmax(0, 1fr); }
+  #sidebar:not(:popover-open) { display: none; }
+  #sidebar { position: fixed; inset: 0 auto 0 0; width: min(19rem, 86vw); height: 100dvh; max-height: none; box-shadow: 0 0 40px rgb(0 0 0 / .35); }
+  #sidebar::backdrop { background: rgb(20 8 11 / .5); }
+  #menu { display: grid; margin-left: -.5rem; }
+  header { padding: .6rem 1rem; }
+  #messages { padding: .75rem 1rem; }
+  .dock { padding: .5rem .75rem .75rem; }
+}
+@media (prefers-reduced-motion: reduce) { #messages li.new { animation: none; } }
+"##
+
+pub const SCRIPT: str = r##"'use strict';
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 100;
-const clock = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+const GROUP_MS = 5 * 60 * 1000;
+const timeFormat = new Intl.DateTimeFormat('en', { timeStyle: 'short' });
+const dayFormat = new Intl.DateTimeFormat('en', { dateStyle: 'full' });
 let me = '';
 let room = '';
 let lastId = 0;
+let lastMessage = null;
 let stream = null;
 // Changes with each room, so late answers for the previous one are ignored.
 let visit = 0;
+
+function make(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 
 function slug(text) {
   return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').slice(0, 32).replace(/^-+|-+$/g, '');
 }
 
-function showError(text) {
-  $('error').textContent = text;
-  $('error').hidden = !text;
+function paintAvatar(node, name) {
+  let sum = 0;
+  for (const c of name) sum = (sum * 31 + c.codePointAt(0)) % 9973;
+  node.className = 'avatar hue-' + (sum % 8);
+  node.textContent = [...name][0].toUpperCase();
 }
 
-function showLogin() {
-  visit += 1;
-  stream?.close();
-  me = '';
-  $('messages').replaceChildren();
-  $('body').value = '';
-  $('chat').hidden = true;
-  $('login').hidden = false;
-  document.title = 'Bloodline';
-  $('name').focus();
+function showText(id, text) {
+  $(id).textContent = text;
+  $(id).hidden = !text;
 }
 
-function showChat(name) {
-  me = name;
-  $('me').textContent = name;
-  $('login').hidden = true;
-  $('chat').hidden = false;
-  enter();
+function setStatus(state, text) {
+  $('status').dataset.state = state;
+  $('status').textContent = text;
 }
+
+// Server
 
 function post(url, value) {
   return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
@@ -170,35 +294,73 @@ async function getJson(url) {
   return res.json();
 }
 
-function add(message) {
+// Conversation
+
+function clearMessages() {
+  lastId = 0;
+  lastMessage = null;
+  $('messages').replaceChildren();
+  $('empty').hidden = true;
+  $('jump').hidden = true;
+}
+
+function atEnd() {
+  const box = $('scroll');
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+}
+
+function scrollToEnd() {
+  $('scroll').scrollTop = $('scroll').scrollHeight;
+  $('jump').hidden = true;
+}
+
+function dayName(date) {
+  const day = new Date();
+  if (date.toDateString() === day.toDateString()) return 'Today';
+  day.setDate(day.getDate() - 1);
+  return date.toDateString() === day.toDateString() ? 'Yesterday' : dayFormat.format(date);
+}
+
+function add(message, live) {
   if (message.id <= lastId) return;
-  lastId = message.id;
-  const list = $('messages');
-  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
-  list.querySelector('.empty')?.remove();
-  const item = document.createElement('li');
+  const follow = atEnd();
   const mine = message.author === me;
-  if (mine) item.className = 'mine';
-  const author = document.createElement('strong');
-  author.textContent = message.author;
-  const time = document.createElement('time');
   const sent = new Date(message.sent_at);
-  time.dateTime = sent.toISOString();
-  time.textContent = clock.format(sent);
-  const body = document.createElement('p');
-  body.textContent = message.body;
-  item.append(author, time, body);
-  list.append(item);
-  if (atEnd || mine) list.scrollTop = list.scrollHeight;
+  const before = lastMessage;
+  const newDay = !before || new Date(before.sent_at).toDateString() !== sent.toDateString();
+  const grouped = !newDay && before.author === message.author && message.sent_at - before.sent_at < GROUP_MS;
+  lastId = message.id;
+  lastMessage = message;
+  $('empty').hidden = true;
+
+  if (newDay) $('messages').append(make('li', 'day', dayName(sent)));
+  const item = make('li', grouped ? 'next' : 'first');
+  item.classList.toggle('mine', mine);
+  item.classList.toggle('new', live);
+  if (!grouped) {
+    const avatar = make('span');
+    paintAvatar(avatar, message.author);
+    avatar.setAttribute('aria-hidden', 'true');
+    const time = make('time', '', timeFormat.format(sent));
+    time.dateTime = sent.toISOString();
+    const meta = make('div', 'meta');
+    meta.append(make('strong', '', message.author), time);
+    item.append(avatar, meta);
+  }
+  const body = make('p', '', message.body);
+  body.title = timeFormat.format(sent);
+  item.append(body);
+  $('messages').append(item);
+
+  if (follow || mine || !live) scrollToEnd(); else $('jump').hidden = false;
 }
 
 async function loadRooms() {
   const rooms = (await getJson('/api/rooms')).map((r) => r.name);
   if (!rooms.includes(room)) rooms.push(room);
   $('rooms').replaceChildren(...rooms.map((name) => {
-    const link = document.createElement('a');
+    const link = make('a', '', name);
     link.href = '#' + name;
-    link.textContent = '# ' + name;
     if (name === room) link.setAttribute('aria-current', 'page');
     return link;
   }));
@@ -212,96 +374,130 @@ async function catchUp(id, held) {
     const first = lastId === 0;
     const page = await getJson(first ? base : base + '?after=' + lastId);
     if (id !== visit) return;
-    page.forEach(add);
+    page.forEach((m) => add(m, !first));
     if (first || page.length < PAGE_SIZE) break;
   }
-  held.splice(0).forEach(add);
-  if (lastId === 0 && !$('messages').children.length) {
-    const empty = document.createElement('li');
-    empty.className = 'empty';
-    empty.textContent = 'Nenhuma mensagem ainda. Comece a conversa!';
-    $('messages').append(empty);
-  }
+  held.splice(0).forEach((m) => add(m, true));
+  $('empty').hidden = lastId !== 0;
 }
 
 function enter() {
-  room = slug(location.hash.slice(1)) || 'geral';
+  room = slug(location.hash.slice(1)) || 'general';
   const id = ++visit;
-  lastId = 0;
   stream?.close();
-  showError('');
-  $('title').textContent = '# ' + room;
+  clearMessages();
+  showText('error', '');
+  $('title').textContent = room;
+  $('body').placeholder = 'Message #' + room;
   document.title = '#' + room + ' · Bloodline';
-  $('messages').replaceChildren();
-  $('status').textContent = 'Conectando…';
+  setStatus('wait', 'Connecting');
+  if ($('sidebar').matches(':popover-open')) $('sidebar').hidePopover();
   loadRooms().catch(() => {});
 
   const held = [];
   let ready = false;
   const source = new EventSource('/api/rooms/' + room + '/events');
   stream = source;
+  const retry = () => setTimeout(() => { if (id === visit) enter(); }, 3000);
   source.onopen = async () => {
     ready = false;
     try {
       await catchUp(id, held);
       if (id !== visit) return;
       ready = true;
-      $('status').textContent = 'Ao vivo';
+      setStatus('live', 'Live');
     } catch {
       if (id !== visit) return;
-      $('status').textContent = 'Sem conexão';
+      setStatus('wait', 'Offline');
       source.close();
-      setTimeout(() => { if (id === visit) enter(); }, 3000);
+      retry();
     }
   };
   source.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
-    if (ready) add(message); else held.push(message);
+    if (ready) add(message, true); else held.push(message);
   });
   source.onerror = () => {
     if (id !== visit) return;
     ready = false;
-    $('status').textContent = 'Reconectando…';
+    setStatus('wait', 'Reconnecting');
     if (source.readyState === EventSource.CLOSED) {
       // Shows the login if the session ended; otherwise tries again soon.
       getJson('/api/me').catch(() => {});
-      setTimeout(() => { if (id === visit) enter(); }, 3000);
+      retry();
     }
   };
 }
 
-const LOGIN_ERRORS = {
-  bad_name: 'Use de 2 a 24 letras minúsculas sem acento, números ou hífen.',
-  bad_password: 'A senha precisa ter pelo menos 8 caracteres.',
-  name_taken: 'Esse nome já está em uso.',
-  wrong_login: 'Nome ou senha incorretos.',
-  too_many_tries: 'Muitas tentativas. Espere 30 segundos.',
-};
+// Account
 
-function showLoginError(text) {
-  $('login-error').textContent = text;
-  $('login-error').hidden = !text;
+const LOGIN_ERRORS = {
+  bad_name: 'Use 2 to 24 lowercase letters, numbers or hyphens, with no hyphen at either end.',
+  bad_password: 'Use a password with at least 8 characters.',
+  name_taken: 'That username is taken.',
+  wrong_login: 'Wrong username or password.',
+  too_many_tries: 'Too many tries. Wait 30 seconds.',
+};
+let creating = false;
+
+function setCreating(value) {
+  creating = value;
+  const title = creating ? 'Create an account' : 'Log in';
+  $('login-title').textContent = title;
+  $('login-submit').textContent = creating ? 'Create account' : 'Log in';
+  $('switch-text').textContent = creating ? 'Already have an account?' : 'New here?';
+  $('switch').textContent = creating ? 'Log in' : 'Create an account';
+  $('password').autocomplete = creating ? 'new-password' : 'current-password';
+  $('name-hint').hidden = !creating;
+  $('password-hint').hidden = !creating;
+  showText('login-error', '');
 }
+
+function showLogin() {
+  visit += 1;
+  stream?.close();
+  me = '';
+  clearMessages();
+  $('body').value = '';
+  $('chat').hidden = true;
+  $('welcome').hidden = false;
+  document.title = 'Bloodline';
+  setCreating(false);
+  $('name').focus();
+}
+
+function showChat(name) {
+  me = name;
+  $('me').textContent = name;
+  paintAvatar($('my-avatar'), name);
+  $('welcome').hidden = true;
+  $('chat').hidden = false;
+  enter();
+}
+
+$('switch').addEventListener('click', () => {
+  setCreating(!creating);
+  $('name').focus();
+});
 
 $('login').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const action = event.submitter?.value === 'register' ? 'register' : 'login';
-  const buttons = $('login').querySelectorAll('button');
-  buttons.forEach((b) => { b.disabled = true; });
-  showLoginError('');
+  $('login-submit').disabled = true;
+  showText('login-error', '');
   try {
-    const res = await post('/api/' + action, { name: $('name').value.trim().toLowerCase(), password: $('password').value });
+    const url = creating ? '/api/register' : '/api/login';
+    const res = await post(url, { name: $('name').value.trim().toLowerCase(), password: $('password').value });
     const answer = await res.json();
     if (res.ok) {
       $('password').value = '';
       showChat(answer.name);
     } else {
-      showLoginError(LOGIN_ERRORS[answer.code] || 'Algo deu errado. Tente de novo.');
+      showText('login-error', LOGIN_ERRORS[answer.code] || 'Something went wrong. Try again.');
     }
   } catch {
-    showLoginError('Sem conexão com o servidor.');
+    showText('login-error', 'Can’t reach the server. Try again.');
   } finally {
-    buttons.forEach((b) => { b.disabled = false; });
+    $('login-submit').disabled = false;
   }
 });
 
@@ -313,7 +509,7 @@ $('logout').addEventListener('click', async () => {
     localStorage.setItem('bloodline.logout', String(Date.now()));
     showLogin();
   } catch {
-    showError('Não foi possível sair. Tente de novo.');
+    showText('error', 'Couldn’t log out. Try again.');
   }
 });
 
@@ -321,43 +517,56 @@ window.addEventListener('storage', (event) => {
   if (event.key === 'bloodline.logout') showLogin();
 });
 
+// Forms and navigation
+
 $('new-room').addEventListener('submit', (event) => {
   event.preventDefault();
   const name = slug($('room-name').value);
   if (!name) return;
   $('room-name').value = '';
   location.hash = name;
+  $('body').focus();
 });
 
 $('composer').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const button = event.submitter || $('composer').querySelector('button');
+  const button = $('composer').querySelector('button');
   const text = $('body').value;
-  if (!text.trim()) return;
+  if (!text.trim() || button.disabled) return;
   button.disabled = true;
   try {
     const res = await post('/api/rooms/' + room + '/messages', { body: text });
     if (res.status === 401) { showLogin(); return; }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     if ($('body').value === text) $('body').value = '';
-    showError('');
+    showText('error', '');
   } catch {
-    showError('Não foi possível enviar. Tente de novo.');
+    showText('error', 'Couldn’t send your message. Try again.');
   } finally {
     button.disabled = false;
-    $('body').focus();
+    if (me) $('body').focus();
   }
 });
 
+$('body').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  $('composer').requestSubmit();
+});
+
+$('jump').addEventListener('click', scrollToEnd);
+$('scroll').addEventListener('scroll', () => { if (atEnd()) $('jump').hidden = true; });
 window.addEventListener('hashchange', () => { if (me) enter(); });
 
 async function start() {
   try {
     const res = await fetch('/api/me');
-    if (res.ok) showChat((await res.json()).name); else if (res.status === 401) showLogin(); else throw new Error();
+    if (res.ok) showChat((await res.json()).name);
+    else if (res.status === 401) showLogin();
+    else throw new Error('HTTP ' + res.status);
   } catch {
     setTimeout(start, 3000);
   }
 }
 start();
-"#
+"##

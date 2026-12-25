@@ -13,6 +13,7 @@ const REGISTER: u32 = 8
 const LOGIN: u32 = 9
 const LOGOUT: u32 = 10
 const ME: u32 = 11
+const ICON: u32 = 12
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -147,6 +148,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Get, "/", INDEX)?
         b.add(.Get, "/app.css", STYLE)?
         b.add(.Get, "/app.js", SCRIPT)?
+        b.add(.Get, "/icon.svg", ICON)?
         b.add(.Post, "/api/register", REGISTER)?
         b.add(.Post, "/api/login", LOGIN)?
         b.add(.Post, "/api/logout", LOGOUT)?
@@ -162,6 +164,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == INDEX { return asset("text/html; charset=utf-8", bloodline.assets.PAGE) }
         if meta.route_id == STYLE { return asset("text/css; charset=utf-8", bloodline.assets.STYLE) }
         if meta.route_id == SCRIPT { return asset("text/javascript; charset=utf-8", bloodline.assets.SCRIPT) }
+        if meta.route_id == ICON { return asset("image/svg+xml", bloodline.assets.ICON) }
         if req.method() is .Post && !sends_json(req) { return .Reply(refuse(415, "send application/json")) }
         if meta.route_id == REGISTER || meta.route_id == LOGIN {
             return .Reply(enter(req, meta.route_id == REGISTER, cost))

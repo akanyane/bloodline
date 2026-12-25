@@ -60,6 +60,16 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
                 );
                 """,
         },
+        // Applied migrations can't be edited, so the first room is renamed here.
+        sql.Migration {
+            version: 3,
+            name: "rename_first_room",
+            up: """
+                INSERT OR IGNORE INTO rooms(name) VALUES('general');
+                UPDATE messages SET room = 'general' WHERE room = 'geral';
+                DELETE FROM rooms WHERE name = 'geral';
+                """,
+        },
     ]
     let _ = sql.migrate(migrations)?
 }
