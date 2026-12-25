@@ -54,3 +54,7 @@ On GitHub, first turn on **Settings > Actions > General > Allow GitHub Actions t
 - Anyone who can reach the server can create an account and read every room.
 - Passwords can't be changed or recovered.
 - Don't put the server on the internet: it has no HTTPS, and Blood's cryptography is unaudited.
+
+## License
+
+[MIT](LICENSE)
