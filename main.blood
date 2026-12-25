@@ -1,0 +1,66 @@
+/// Bloodline: a small web chat with live rooms, stored in SQLite.
+namespace bloodline
+
+const DEFAULT_PORT: u16 = 8181
+
+@derive(Copy)
+priv struct BadPort {}
+
+priv fn port_from(text: Option<str>) -> u16 fails { BadPort } {
+    let .Some(raw) = text else { return DEFAULT_PORT }
+    let n = std.num.parse_u64(raw) catch { _ => fail BadPort {} }
+    if n == 0 || n > 65_535 { fail BadPort {} }
+    n.to_u16()
+}
+
+@derive(Copy)
+priv struct RoutesConflict {}
+
+/// Serves until Ctrl-C or SIGTERM, then lets open requests finish.
+priv fn serve(port: u16, db_path: str)
+    needs { http.Exchange, http.SseHub, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio }
+    fails { std.sys.IoError, RoutesConflict }
+{
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let (server, handle) = http.BoundServer.bind(http.ServerConfig { port })?
+    defer handle.release()
+    // Not `localhost`: cookies from other local projects can pass the 8 KiB header limit there.
+    std.sys.Stdio.eprintln("Bloodline: http://127.0.0.1:$port (database: $db_path)")
+    provide { http.Ticker.None, http.WorkerLane.None, http.PipeLane.None } {
+        try { server.run_on_signals(signals)? } catch {
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+            _ => fail RoutesConflict {},
+        }
+    }
+}
+
+/// Settings: `BLOODLINE_PORT` (default 8181) and `BLOODLINE_DB` (default `bloodline.db`).
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let problem = try {
+            let port = port_from(std.sys.Env.var("BLOODLINE_PORT"))?
+            let path = std.sys.Env.var("BLOODLINE_DB") ?? "bloodline.db"
+            provide { sql.sqlite.Open(path, .{}), http.SseHub.Memory(http.SseHubConfig {}), bloodline.web.Chat.Live } {
+                bloodline.store.migrate()?
+                serve(port, path)?
+            }
+            return 0
+        } catch {
+            BadPort {} => "BLOODLINE_PORT must be 1 to 65535",
+            RoutesConflict {} => "two routes conflict",
+            std.sys.IoError { kind, .. } => "could not serve: $kind",
+            e => "could not use the database: $e",
+        }
+        std.sys.Stdio.eprintln("bloodline: $problem")
+        1
+    }
+}
+
+test "the port falls back to the default and refuses bad values" {
+    assert port_from(.None)? == 8181
+    assert port_from(.Some("9000"))? == 9000
+    assert (try port_from(.Some("0"))).is_err()
+    assert (try port_from(.Some("70000"))).is_err()
+    assert (try port_from(.Some("abc"))).is_err()
+}

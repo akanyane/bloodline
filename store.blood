@@ -1,0 +1,66 @@
+/// Chat history in SQLite, behind `sql.Db`, so tests can use an in-memory database.
+namespace bloodline.store
+
+/// Messages returned by one history request.
+pub const PAGE_SIZE: i64 = 100
+
+@derive(sql.Row, std.Json, Eq, Show)
+pub struct Room {
+    pub name: str,
+    pub messages: i64,
+}
+
+@derive(sql.Row, std.Json, Eq, Show)
+pub struct Message {
+    pub id: i64,
+    pub room: str,
+    pub author: str,
+    pub body: str,
+    /// Milliseconds since the Unix epoch.
+    pub sent_at: i64,
+}
+
+/// Creates or upgrades the schema.
+pub fn migrate() needs { sql.Db } fails { sql.Error } {
+    let migrations: Vec<sql.Migration> = [
+        sql.Migration {
+            version: 1,
+            name: "create_chat",
+            up: """
+                CREATE TABLE rooms(name TEXT PRIMARY KEY NOT NULL);
+                CREATE TABLE messages(
+                    id INTEGER PRIMARY KEY,
+                    room TEXT NOT NULL REFERENCES rooms(name),
+                    author TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    sent_at INTEGER NOT NULL
+                );
+                CREATE INDEX messages_by_room ON messages(room, id);
+                INSERT INTO rooms(name) VALUES('geral');
+                """,
+        },
+    ]
+    let _ = sql.migrate(migrations)?
+}
+
+pub fn rooms() -> Vec<Room> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT r.name AS name, count(m.id) AS messages FROM rooms r LEFT JOIN messages m ON m.room = r.name GROUP BY r.name ORDER BY r.name".query_as<Room>()?
+}
+
+/// Saves a message, creating its room on first use.
+pub fn add(room: str, author: str, body: str, sent_at: i64) -> Message needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT OR IGNORE INTO rooms(name) VALUES($room)".exec()?
+    sql"INSERT INTO messages(room, author, body, sent_at) VALUES($room, $author, $body, $sent_at) RETURNING id, room, author, body, sent_at".returning_one<Message>()?
+}
+
+/// The newest page of `room`, oldest message first.
+pub fn latest(room: str) -> Vec<Message> needs { sql.Db } fails { sql.Error } {
+    let page = sql"SELECT id, room, author, body, sent_at FROM messages WHERE room = $room ORDER BY id DESC LIMIT $PAGE_SIZE".query_as<Message>()?
+    page.reverse()
+    page
+}
+
+/// The first page of `room` after message `id`, used to catch up after a reconnect.
+pub fn after(room: str, id: i64) -> Vec<Message> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, room, author, body, sent_at FROM messages WHERE room = $room AND id > $id ORDER BY id LIMIT $PAGE_SIZE".query_as<Message>()?
+}

@@ -1,0 +1,15 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/bloodline
+
+# Chat history
+*.db
+*.db-wal
+*.db-shm
+*.db-journal

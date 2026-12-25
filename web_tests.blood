@@ -1,0 +1,65 @@
+namespace bloodline.web
+
+priv fn post(server: http.TestServer, room: str, author: str, body: str) -> http.TestRes needs { http.Exchange } {
+    server.post_json("/api/rooms/$room/messages", Draft { author: author.clone(), body: body.clone() })
+}
+
+test "a posted message is saved, published and listed" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let conn = http.ConnId { slot: 7, gen: 1 }
+        assert http.SseHub.subscribe(conn, "jogos")
+
+        let made = post(server, "jogos", " Ana ", "Olá 'mundo' <b>\n")
+        assert made.status == 201
+        let saved = std.json.decode<bloodline.store.Message>(std.bytes.to_str(made.body)?)?
+        assert saved.author == "Ana"
+        assert saved.body == "Olá 'mundo' <b>"
+
+        let sent = http.SseHub.drain_pending()
+        assert sent.len() == 1
+        assert std.json.decode<bloodline.store.Message>(sent[0].frame.data)? == saved
+
+        let listed = server.get("/api/rooms/jogos/messages")
+        assert std.json.decode<Vec<bloodline.store.Message>>(std.bytes.to_str(listed.body)?)? == [saved]
+        assert std.bytes.to_str(server.get("/api/rooms/geral/messages").body)? == "[]"
+        assert std.bytes.to_str(server.get("/api/rooms").body)?.contains("jogos")
+    }
+}
+
+test "bad requests are refused and nothing is saved" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        assert post(server, "geral", "Ana", "   ").status == 422
+        assert post(server, "geral", "", "oi").status == 422
+        assert post(server, "Sala_1", "Ana", "oi").status == 400
+        assert server.call(http.TestReq.post("/api/rooms/geral/messages").body_text("{\"author\":\"a\",\"body\":\"b\"}")).status == 415
+        assert server.get("/api/rooms/geral/messages?after=x").status == 400
+        assert server.get("/nada").status == 404
+        assert bloodline.store.latest("geral")?.is_empty()
+    }
+}
+
+test "history pages forward and shows the newest page first" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        bloodline.store.migrate()?
+        for i in 1..=105i64 { let _ = bloodline.store.add("geral", "Ana", "m$i", i)? }
+        let newest = bloodline.store.latest("geral")?
+        assert newest.len() == 100
+        assert newest[0].body == "m6"
+        assert newest[99].body == "m105"
+        let rest = bloodline.store.after("geral", newest[97].id)?
+        assert rest.len() == 2
+        assert rest[0].body == "m104"
+    }
+}
+
+test "room names" {
+    assert is_room_name("sala-2")
+    assert !is_room_name("")
+    assert !is_room_name("-a")
+    assert !is_room_name("Olá")
+    assert !is_room_name("a/b")
+}

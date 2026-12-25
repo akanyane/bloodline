@@ -1,0 +1,116 @@
+/// HTTP routes for the chat: the page, a JSON API and one live event stream per room.
+namespace bloodline.web
+
+const INDEX: u32 = 1
+const STYLE: u32 = 2
+const SCRIPT: u32 = 3
+const ROOMS: u32 = 4
+const HISTORY: u32 = 5
+const POST_MESSAGE: u32 = 6
+const EVENTS: u32 = 7
+
+const MAX_ROOM: u64 = 32
+const MAX_AUTHOR: u64 = 96
+const MAX_BODY: u64 = 4_000
+const HEARTBEAT_MS: u64 = 15_000
+
+/// What a browser sends to post a message.
+@derive(std.Json)
+pub struct Draft {
+    pub author: str,
+    pub body: str,
+}
+
+/// Lowercase ASCII letters, digits and inner hyphens.
+pub fn is_room_name(name: str) -> bool {
+    let n = name.len()
+    if n == 0 || n > MAX_ROOM || name.starts_with("-") || name.ends_with("-") { return false }
+    for i in 0..n {
+        let c = name.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn refuse(status: u16, message: str) -> http.Response {
+    http.Response.error_json(status, "invalid_request", message)
+}
+
+priv fn database_error(e: sql.Error) -> http.Response needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bloodline: database error: $e")
+    http.Response.status_json(500)
+}
+
+priv fn list_rooms() -> http.Response needs { sql.Db, std.sys.Stdio } {
+    try { http.Response.json(200, bloodline.store.rooms()?) } catch { e => database_error(e) }
+}
+
+priv fn history(req: http.Request, room: str) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    let query = std.bytes.to_str(req.query()) ?? ""
+    let since = http.Form.get_cloned(http.Form.parse(query), "after")
+    try {
+        match since {
+            .None => http.Response.json(200, bloodline.store.latest(room)?),
+            .Some(text) => {
+                let id = std.num.parse_i64(text) catch { std.Malformed { .. } | std.Overflow { .. } => return refuse(400, "after must be a message id") }
+                http.Response.json(200, bloodline.store.after(room, id)?)
+            },
+        }
+    } catch { e => database_error(e) }
+}
+
+/// Saves the message first, so everything published can also be read back from history.
+priv fn post_message(req: http.Request, room: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
+    // Other sites can't send this type without a CORS preflight, which this server never grants.
+    let media = req.header("Content-Type") ?? ""
+    if !media.starts_with("application/json") { return refuse(415, "send application/json") }
+    let draft = try { req.json<Draft>()? } catch { http.Answered { .. } => return refuse(422, "expected author and body") }
+    let author = draft.author.trim()
+    let body = draft.body.trim()
+    if author.is_empty() || author.len() > MAX_AUTHOR { return refuse(422, "author must have 1 to $MAX_AUTHOR bytes") }
+    if body.is_empty() || body.len() > MAX_BODY { return refuse(422, "body must have 1 to $MAX_BODY bytes") }
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    try {
+        let saved = bloodline.store.add(room, author, body, now)?
+        let _ = http.SseHub.publish(room, http.SseFrame { event: "message", id: "${saved.id}", data: std.json.encode(saved) })
+        http.Response.json(201, saved)
+    } catch { e => database_error(e) }
+}
+
+priv fn asset(media: str, text: str) -> http.Outcome {
+    .Reply(http.Response.text(200, text.clone()).with_content_type(media).with_header("Cache-Control", "no-cache"))
+}
+
+pub layer Chat.Live: http.Exchange needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", INDEX)?
+        b.add(.Get, "/app.css", STYLE)?
+        b.add(.Get, "/app.js", SCRIPT)?
+        b.add(.Get, "/api/rooms", ROOMS)?
+        b.add(.Get, "/api/rooms/{room}/messages", HISTORY)?
+        b.add(.Post, "/api/rooms/{room}/messages", POST_MESSAGE)?
+        b.add_stream(.Get, "/api/rooms/{room}/events", EVENTS)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(answer) { return .Reply(answer) }
+        if meta.route_id == INDEX { return asset("text/html; charset=utf-8", bloodline.assets.PAGE) }
+        if meta.route_id == STYLE { return asset("text/css; charset=utf-8", bloodline.assets.STYLE) }
+        if meta.route_id == SCRIPT { return asset("text/javascript; charset=utf-8", bloodline.assets.SCRIPT) }
+        if meta.route_id == ROOMS { return .Reply(list_rooms()) }
+        let room = req.param(0) ?? ""
+        if !is_room_name(room) { return .Reply(refuse(400, "room names use a-z, 0-9 and hyphens")) }
+        if meta.route_id == HISTORY { return .Reply(history(req, room)) }
+        if meta.route_id == POST_MESSAGE { return .Reply(post_message(req, room)) }
+        if !http.SseHub.subscribe(meta.conn_id, room) { return .Reply(http.Response.status_json(503)) }
+        .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: HEARTBEAT_MS } }
+    }
+
+    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        try {
+            head.headers.set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")?
+            head.headers.set("X-Content-Type-Options", "nosniff")?
+        } catch { e => std.sys.Stdio.eprintln("bloodline: could not set security headers: $e") }
+    }
+}
