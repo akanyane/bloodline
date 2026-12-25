@@ -131,6 +131,60 @@ test "five wrong passwords make the account wait, and sessions expire" {
     }
 }
 
+test "changing the password ends the other sessions and their streams" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let here = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let elsewhere = cookie_of(send(server, "/api/login", "", credentials("ana", PASSWORD)))
+        let change = "{\"current\":\"correct-123\",\"next\":\"brand-new-456\"}"
+
+        assert send(server, "/api/password", "", change).status == 401
+        assert send(server, "/api/password", here, "{\"current\":\"wrong-1234\",\"next\":\"brand-new-456\"}").status == 403
+        assert send(server, "/api/password", here, "{\"current\":\"correct-123\",\"next\":\"short\"}").status == 422
+        assert read(server, "/api/me", elsewhere).status == 200
+
+        assert send(server, "/api/password", here, change).status == 204
+        assert read(server, "/api/me", here).status == 200
+        assert read(server, "/api/me", elsewhere).status == 401
+        assert send(server, "/api/login", "", credentials("ana", PASSWORD)).status == 401
+        assert send(server, "/api/login", "", credentials("ana", "brand-new-456")).status == 200
+    }
+}
+
+test "only the picked streams are cut, and they are told" {
+    provide { std.sys.Random.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+        let kept = http.ConnId { slot: 1, gen: 1 }
+        let ended = http.ConnId { slot: 2, gen: 1 }
+        let listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>> = std.sync.Shared.new_mutex<Vec<Listener>>([
+            Listener { conn: kept, user: "ana", session: "a" },
+            Listener { conn: ended, user: "ana", session: "b" },
+        ])
+        assert http.SseHub.subscribe(kept, "general")
+        assert http.SseHub.subscribe(ended, "general")
+        cut_streams(listeners, { l => l.session == "b" })
+        assert http.SseHub.publish("general", http.SseFrame.data("hi")) == 1
+        let sent = http.SseHub.drain_pending()
+        assert sent.len() == 2
+        assert sent[0].conn == ended && sent[0].frame.event == "logout"
+        assert sent[1].conn == kept && sent[1].frame.data == "hi"
+        std.sync.Shared.release_mutex(move listeners)
+    }
+}
+
+test "a reset gives a new password and ends every session" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        bloodline.store.migrate()?
+        let session = bloodline.auth.register("ana", PASSWORD, COST, 0)?
+        let password = bloodline.auth.reset_password("ana", COST)? ?? ""
+        assert password.len() == 16
+        assert bloodline.auth.user_of(session.token, 1)? == .None
+        assert login_error(PASSWORD, 1)? == .Some(.WrongLogin)
+        assert login_error(password, 1)? == .None
+        assert bloodline.auth.reset_password("nobody", COST)? == .None
+    }
+}
+
 test "history pages forward and shows the newest page first" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         bloodline.store.migrate()?

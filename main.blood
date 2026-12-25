@@ -35,21 +35,51 @@ priv fn serve(port: u16, db_path: str)
     }
 }
 
+const USAGE: str = "usage: bloodline [reset-password NAME]"
+
+@derive(Copy)
+priv struct BadUsage {}
+
+priv struct NoAccount {
+    name: str,
+}
+
+priv fn reset_password(name: str) needs { sql.Db, std.sys.Random, std.sys.Stdio }
+    fails { sql.Error, std.sys.IoError, std.os.Errno, bloodline.auth.Error, NoAccount }
+{
+    let .Some(password) = bloodline.auth.reset_password(name, bloodline.auth.Cost {})? else { fail NoAccount { name: name.clone() } }
+    std.sys.Stdio.write_out("New password for $name: $password\nChange it after logging in.\n")?
+}
+
+/// Runs the server, or `reset-password NAME` for someone who forgot theirs.
+///
 /// Settings: `BLOODLINE_PORT` (default 8181) and `BLOODLINE_DB` (default `bloodline.db`).
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let problem = try {
+            let args = std.os.args()
+            let resets = args.len() == 2 && args[0] == "reset-password"
+            if !resets && !args.is_empty() { fail BadUsage {} }
             let port = port_from(std.sys.Env.var("BLOODLINE_PORT"))?
             let path = std.sys.Env.var("BLOODLINE_DB") ?? "bloodline.db"
-            provide { sql.sqlite.Open(path, .{}), http.SseHub.Memory(http.SseHubConfig {}), bloodline.web.Chat.Live(bloodline.auth.Cost {}) } {
+            provide { sql.sqlite.Open(path, .{}) } {
                 bloodline.store.migrate()?
-                serve(port, path)?
+                if resets {
+                    reset_password(args[1])?
+                } else {
+                    provide { http.SseHub.Memory(http.SseHubConfig {}), bloodline.web.Chat.Live(bloodline.auth.Cost {}) } { serve(port, path)? }
+                }
             }
             return 0
         } catch {
+            BadUsage {} => USAGE,
             BadPort {} => "BLOODLINE_PORT must be 1 to 65535",
             RoutesConflict {} => "two routes conflict",
-            std.sys.IoError { kind, .. } => "could not serve: $kind",
+            NoAccount { name } => "no account named $name",
+            bloodline.auth.Error.BadName | bloodline.auth.Error.BadPassword | bloodline.auth.Error.NameTaken
+                | bloodline.auth.Error.WrongLogin | bloodline.auth.Error.TooManyTries | bloodline.auth.Error.Hashing => "could not hash the password",
+            std.os.Errno { .. } => "could not get random bytes",
+            std.sys.IoError { kind, .. } => "input or output failed: $kind",
             e => "could not use the database: $e",
         }
         std.sys.Stdio.eprintln("bloodline: $problem")

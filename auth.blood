@@ -49,6 +49,8 @@ pub fn is_user_name(name: str) -> bool {
     name.len() >= 2 && name.len() <= MAX_NAME && bloodline.web.is_room_name(name)
 }
 
+priv fn is_password(text: str) -> bool { text.len() >= MIN_PASSWORD && text.len() <= MAX_PASSWORD }
+
 priv fn hash_password(password: str, salt: str, cost: Cost) -> str fails { Error } {
     let tag = std.crypto.argon2id(password, salt, cost.mem_kib, cost.iterations, 1, 32) catch { _ => fail Error.Hashing }
     std.enc.hex_str(tag)
@@ -58,7 +60,8 @@ priv fn random_hex(bytes: u64) -> str needs { std.sys.Random } fails { std.os.Er
     std.enc.hex_str(std.sys.Random.bytes(bytes)?)
 }
 
-priv fn token_hash(token: str) -> str { std.enc.hex_32(std.hash.blake3(token)) }
+/// What the database and the live streams know a session by.
+pub fn token_hash(token: str) -> str { std.enc.hex_32(std.hash.blake3(token)) }
 
 priv fn open_session(user_id: i64, name: str, now: i64) -> Session needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let token = random_hex(32)?
@@ -74,7 +77,7 @@ pub fn register(name: str, password: str, cost: Cost, now: i64) -> Session
     needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno, Error }
 {
     if !is_user_name(name) { fail Error.BadName }
-    if password.len() < MIN_PASSWORD || password.len() > MAX_PASSWORD { fail Error.BadPassword }
+    if !is_password(password) { fail Error.BadPassword }
     let salt = random_hex(16)?
     let hash = hash_password(password, salt, cost)?
     let id = try {
@@ -86,28 +89,76 @@ pub fn register(name: str, password: str, cost: Cost, now: i64) -> Session
     open_session(id, name, now)?
 }
 
+priv fn find(name: str) -> Option<Account> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, salt, hash, mem_kib, iterations, failures, retry_at FROM users WHERE name = $name".query_opt<Account>()?
+}
+
+/// Fails unless `password` opens `account`, counting wrong tries.
+priv fn verify(account: Account, password: str, now: i64) needs { sql.Db } fails { sql.Error, Error } {
+    if account.retry_at > now { fail Error.TooManyTries }
+    let hash = hash_password(password, account.salt, Cost { mem_kib: account.mem_kib, iterations: account.iterations })?
+    if std.crypto.ct_eq(hash, account.hash) {
+        let _ = sql"UPDATE users SET failures = 0, retry_at = 0 WHERE id = ${account.id}".exec()?
+        return
+    }
+    let failures = account.failures + 1
+    let locked = failures >= MAX_FAILURES
+    let kept: i64 = if locked { 0 } else { failures }
+    let retry_at: i64 = if locked { now + WAIT_MS } else { 0 }
+    let _ = sql"UPDATE users SET failures = $kept, retry_at = $retry_at WHERE id = ${account.id}".exec()?
+    fail Error.WrongLogin
+}
+
 pub fn login(name: str, password: str, cost: Cost, now: i64) -> Session
     needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno, Error }
 {
     if password.len() > MAX_PASSWORD { fail Error.WrongLogin }
-    let found = sql"SELECT id, salt, hash, mem_kib, iterations, failures, retry_at FROM users WHERE name = $name".query_opt<Account>()?
-    let .Some(account) = found else {
+    let .Some(account) = find(name)? else {
         // Same work as a real account, so the answer time doesn't tell which names exist.
         let _ = hash_password(password, "00000000000000000000000000000000", cost)?
         fail Error.WrongLogin
     }
-    if account.retry_at > now { fail Error.TooManyTries }
-    let hash = hash_password(password, account.salt, Cost { mem_kib: account.mem_kib, iterations: account.iterations })?
-    if !std.crypto.ct_eq(hash, account.hash) {
-        let failures = account.failures + 1
-        let locked = failures >= MAX_FAILURES
-        let kept: i64 = if locked { 0 } else { failures }
-        let retry_at: i64 = if locked { now + WAIT_MS } else { 0 }
-        let _ = sql"UPDATE users SET failures = $kept, retry_at = $retry_at WHERE id = ${account.id}".exec()?
-        fail Error.WrongLogin
-    }
-    let _ = sql"UPDATE users SET failures = 0, retry_at = 0 WHERE id = ${account.id}".exec()?
+    verify(account, password, now)?
     open_session(account.id, name, now)?
+}
+
+/// Stores a new password hash and lifts any wait.
+priv fn set_password(user_id: i64, password: str, cost: Cost) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno, Error } {
+    let salt = random_hex(16)?
+    let hash = hash_password(password, salt, cost)?
+    let _ = sql"UPDATE users SET salt = $salt, hash = $hash, mem_kib = ${cost.mem_kib}, iterations = ${cost.iterations}, failures = 0, retry_at = 0 WHERE id = $user_id".exec()?
+}
+
+/// A change of an account's password.
+@derive(std.Json)
+pub struct NewPassword {
+    pub current: str,
+    pub next: str,
+}
+
+/// Changes the password of `name` and ends every session except the one of `token`.
+pub fn change_password(name: str, token: str, change: NewPassword, cost: Cost, now: i64)
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno, Error }
+{
+    if !is_password(change.next) { fail Error.BadPassword }
+    if change.current.len() > MAX_PASSWORD { fail Error.WrongLogin }
+    let .Some(account) = find(name)? else { fail Error.WrongLogin }
+    verify(account, change.current, now)?
+    let kept = token_hash(token)
+    let _ = sql"DELETE FROM sessions WHERE user_id = ${account.id} AND token_hash <> $kept".exec()?
+    set_password(account.id, change.next, cost)?
+}
+
+/// Gives `name` a random password and ends all its sessions, for someone who forgot theirs.
+/// `None` when there's no such account.
+pub fn reset_password(name: str, cost: Cost) -> Option<str>
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno, Error }
+{
+    let .Some(account) = find(name)? else { return .None }
+    let password = random_hex(8)?
+    let _ = sql"DELETE FROM sessions WHERE user_id = ${account.id}".exec()?
+    set_password(account.id, password, cost)?
+    .Some(password)
 }
 
 /// The name logged in with `token`, if that session exists and hasn't expired.

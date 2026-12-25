@@ -68,6 +68,9 @@ pub const PAGE: str = r##"<!doctype html>
     <div class="account">
       <span id="my-avatar" class="avatar" aria-hidden="true"></span>
       <strong id="me"></strong>
+      <button id="open-password" type="button" class="icon" aria-label="Change password" title="Change password">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3"/></svg>
+      </button>
       <button id="logout" type="button" class="icon" aria-label="Log out" title="Log out">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg>
       </button>
@@ -100,6 +103,26 @@ pub const PAGE: str = r##"<!doctype html>
     </div>
   </main>
 </div>
+
+<dialog id="password-dialog" aria-labelledby="password-title">
+  <form id="password-form">
+    <h2 id="password-title">Change password</h2>
+    <div id="password-fields">
+      <input id="password-user" autocomplete="username" hidden>
+      <label for="current">Current password</label>
+      <input id="current" type="password" maxlength="128" autocomplete="current-password" required>
+      <label for="next">New password</label>
+      <input id="next" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="next-hint" required>
+      <small id="next-hint">At least 8 characters. Your other devices will be logged out.</small>
+      <p id="password-error" class="error" role="alert" hidden></p>
+    </div>
+    <p id="password-done" role="status" hidden>Password changed. Your other devices were logged out.</p>
+    <div class="actions">
+      <button id="password-close" type="button" class="quiet">Cancel</button>
+      <button id="password-submit" class="primary">Change password</button>
+    </div>
+  </form>
+</dialog>
 
 </body>
 </html>
@@ -146,13 +169,23 @@ input, textarea { background: var(--raised); border: 1px solid var(--field-line)
 .cover p { position: absolute; left: 3rem; right: 3rem; bottom: 3rem; max-width: 12em; font: 600 clamp(1.75rem, 3.4vw, 3rem)/1.12 var(--display); letter-spacing: -.02em; text-wrap: balance; }
 #login { align-self: center; justify-self: center; width: min(22rem, 100% - 2.5rem); padding: 2rem 0; display: flex; flex-direction: column; }
 #login h1 { margin: 2rem 0 .5rem; font: 600 2rem/1.2 var(--display); letter-spacing: -.02em; }
-#login label { margin: 1rem 0 .35rem; font-weight: 600; font-size: .9375rem; }
-#login small { margin-top: .35rem; color: var(--muted); font-size: .875rem; }
+form label { display: block; margin: 1rem 0 .35rem; font-weight: 600; font-size: .9375rem; }
+form small { display: block; margin-top: .35rem; color: var(--muted); font-size: .875rem; }
 #login .error { margin-top: 1rem; }
-.primary { margin-top: 1.5rem; padding: .7rem 1rem; border-radius: .6rem; background: var(--button); color: #fff; font-weight: 600; }
+#login .primary { margin-top: 1.5rem; }
+.primary, .quiet { padding: .7rem 1rem; border-radius: .6rem; font-weight: 600; }
+.primary { background: var(--button); color: #fff; }
+.quiet:hover { background: var(--hover); }
 .primary:hover:not(:disabled) { background: var(--button-hover); }
 .switch { margin-top: 1.25rem; color: var(--muted); }
 .link { padding: 0; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
+
+dialog { width: min(26rem, 100vw - 2rem); padding: 1.5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--bg); color: var(--text); box-shadow: 0 20px 60px rgb(0 0 0 / .3); }
+dialog::backdrop { background: rgb(20 8 11 / .5); }
+dialog h2 { font: 600 1.5rem/1.2 var(--display); }
+dialog input { width: 100%; }
+dialog .error, #password-done { margin-top: 1rem; }
+.actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1.5rem; }
 
 /* Sidebar */
 #chat { height: 100%; display: grid; grid-template-columns: 17rem minmax(0, 1fr); }
@@ -417,6 +450,8 @@ function enter() {
     const message = JSON.parse(event.data);
     if (ready) add(message, true); else held.push(message);
   });
+  // This session ended elsewhere: asking who is logged in shows the login.
+  source.addEventListener('logout', () => getJson('/api/me').catch(() => {}));
   source.onerror = () => {
     if (id !== visit) return;
     ready = false;
@@ -454,6 +489,7 @@ function setCreating(value) {
 }
 
 function showLogin() {
+  $('password-dialog').close();
   visit += 1;
   stream?.close();
   me = '';
@@ -498,6 +534,54 @@ $('login').addEventListener('submit', async (event) => {
     showText('login-error', 'Can’t reach the server. Try again.');
   } finally {
     $('login-submit').disabled = false;
+  }
+});
+
+const PASSWORD_ERRORS = {
+  bad_password: LOGIN_ERRORS.bad_password,
+  wrong_password: 'That isn’t your current password.',
+  too_many_tries: LOGIN_ERRORS.too_many_tries,
+};
+
+function setPasswordDone(done) {
+  $('password-fields').hidden = done;
+  $('password-submit').hidden = done;
+  $('password-done').hidden = !done;
+  $('password-close').textContent = done ? 'Close' : 'Cancel';
+}
+
+$('open-password').addEventListener('click', () => {
+  if ($('sidebar').matches(':popover-open')) $('sidebar').hidePopover();
+  $('password-user').value = me;
+  setPasswordDone(false);
+  $('password-dialog').showModal();
+  $('current').focus();
+});
+
+$('password-close').addEventListener('click', () => $('password-dialog').close());
+$('password-dialog').addEventListener('close', () => {
+  $('current').value = '';
+  $('next').value = '';
+  showText('password-error', '');
+});
+
+$('password-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('password-submit').disabled = true;
+  showText('password-error', '');
+  try {
+    const res = await post('/api/password', { current: $('current').value, next: $('next').value });
+    if (res.status === 401) { showLogin(); return; }
+    if (res.ok) {
+      setPasswordDone(true);
+      $('password-close').focus();
+    } else {
+      showText('password-error', PASSWORD_ERRORS[(await res.json()).code] || 'Something went wrong. Try again.');
+    }
+  } catch {
+    showText('password-error', 'Can’t reach the server. Try again.');
+  } finally {
+    $('password-submit').disabled = false;
   }
 });
 

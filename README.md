@@ -40,6 +40,15 @@ Before you commit, run `blood check`, `blood lint` and `blood test`.
 - Passwords are stored with Argon2id and a salt per account.
 - Sessions last 30 days, in an `HttpOnly` cookie. The database keeps only a hash of the token.
 - After 5 wrong passwords in a row, an account waits 30 seconds.
+- Changing a password needs the current one and logs out the account's other devices.
+
+If someone forgets their password, run this on the server, with the same `BLOODLINE_DB`:
+
+```sh
+./bloodline reset-password NAME
+```
+
+It prints a new random password and ends the account's sessions. If the server is running, pages that are already open keep getting messages until they reconnect; restart the server to cut them off.
 
 ## Releases
 
@@ -52,7 +61,7 @@ On GitHub, first turn on **Settings > Actions > General > Allow GitHub Actions t
 ## Limits
 
 - Anyone who can reach the server can create an account and read every room.
-- Passwords can't be changed or recovered.
+- Accounts have no email address, so only someone with access to the server can reset a forgotten password.
 - Don't put the server on the internet: it has no HTTPS, and Blood's cryptography is unaudited.
 
 ## License

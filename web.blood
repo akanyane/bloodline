@@ -14,6 +14,7 @@ const LOGIN: u32 = 9
 const LOGOUT: u32 = 10
 const ME: u32 = 11
 const ICON: u32 = 12
+const CHANGE_PASSWORD: u32 = 13
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -49,6 +50,28 @@ pub fn is_room_name(name: str) -> bool {
         if !ok { return false }
     }
     true
+}
+
+/// An open event stream and the session that opened it.
+priv struct Listener {
+    conn: http.ConnId,
+    user: str,
+    session: str,
+}
+
+/// Stops the streams `ended` picks, so a session that ended gets no more messages. The browser is
+/// told, and then shows the login.
+priv fn cut_streams(listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>, ended: Listener -> bool) needs { http.SseHub } {
+    let conns = std.sync.Shared.with_mutex(listeners, { mut open =>
+        let cut: Vec<http.ConnId> = []
+        for l in open { if ended(l) { cut.push(l.conn) } }
+        open.retain({ l => !cut.contains(l.conn) })
+        cut
+    })
+    for conn in conns {
+        http.SseHub.unsubscribe_all(conn)
+        let _ = http.SseHub.push_to(conn, http.SseFrame { event: "logout", data: "{}" })
+    }
 }
 
 priv fn refuse(status: u16, message: str) -> http.Response {
@@ -132,9 +155,32 @@ priv fn enter(req: http.Request, is_new: bool, cost: bloodline.auth.Cost) -> htt
     }
 }
 
-priv fn leave(token: Option<str>) -> http.Response needs { sql.Db, std.sys.Stdio } {
+/// A wrong current password answers 403: 401 would mean that the session ended.
+priv fn change_password(req: http.Request, name: str, token: str, cost: bloodline.auth.Cost, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response
+    needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    let given = try { req.json<bloodline.auth.NewPassword>()? } catch { http.Answered { .. } => return refuse(422, "expected current and next") }
     try {
-        if token is .Some(t) { bloodline.auth.logout(t)? }
+        bloodline.auth.change_password(name, token, given, cost, now_ms())?
+        let kept = bloodline.auth.token_hash(token)
+        cut_streams(listeners, { l => l.user == name && l.session != kept })
+        http.Response.no_content()
+    } catch {
+        bloodline.auth.Error.BadPassword => http.Response.error_json(422, "bad_password", "passwords need 8 to 256 bytes"),
+        bloodline.auth.Error.WrongLogin => http.Response.error_json(403, "wrong_password", "wrong current password"),
+        bloodline.auth.Error.TooManyTries => http.Response.error_json(429, "too_many_tries", "wait 30 seconds"),
+        bloodline.auth.Error.BadName | bloodline.auth.Error.NameTaken | bloodline.auth.Error.Hashing | std.os.Errno { .. } => http.Response.status_json(500),
+        e => database_error(e),
+    }
+}
+
+priv fn leave(token: Option<str>, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    try {
+        if token is .Some(t) {
+            bloodline.auth.logout(t)?
+            let session = bloodline.auth.token_hash(t)
+            cut_streams(listeners, { l => l.session == session })
+        }
         with_session(http.Response.no_content(), "", 0)
     } catch { e => database_error(e) }
 }
@@ -144,6 +190,8 @@ priv fn asset(media: str, text: str) -> http.Outcome {
 }
 
 pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>> = std.sync.Shared.new_mutex<Vec<Listener>>([])
+
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", INDEX)?
         b.add(.Get, "/app.css", STYLE)?
@@ -152,6 +200,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Post, "/api/register", REGISTER)?
         b.add(.Post, "/api/login", LOGIN)?
         b.add(.Post, "/api/logout", LOGOUT)?
+        b.add(.Post, "/api/password", CHANGE_PASSWORD)?
         b.add(.Get, "/api/me", ME)?
         b.add(.Get, "/api/rooms", ROOMS)?
         b.add(.Get, "/api/rooms/{room}/messages", HISTORY)?
@@ -170,9 +219,10 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
             return .Reply(enter(req, meta.route_id == REGISTER, cost))
         }
         let token = session_token(req)
-        if meta.route_id == LOGOUT { return .Reply(leave(token)) }
+        if meta.route_id == LOGOUT { return .Reply(leave(token, listeners)) }
         let user = try { bloodline.auth.user_of(token ?? "", now_ms())? } catch { e => return .Reply(database_error(e)) }
         let .Some(name) = user else { return .Reply(http.Response.error_json(401, "login_required", "log in first")) }
+        if meta.route_id == CHANGE_PASSWORD { return .Reply(change_password(req, name, token ?? "", cost, listeners)) }
         if meta.route_id == ME { return .Reply(http.Response.json(200, Me { name })) }
         if meta.route_id == ROOMS { return .Reply(list_rooms()) }
         let room = req.param(0) ?? ""
@@ -180,7 +230,14 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == HISTORY { return .Reply(history(req, room)) }
         if meta.route_id == POST_MESSAGE { return .Reply(post_message(req, room, name)) }
         if !http.SseHub.subscribe(meta.conn_id, room) { return .Reply(http.Response.status_json(503)) }
+        let listener = Listener { conn: meta.conn_id, user: name, session: bloodline.auth.token_hash(token ?? "") }
+        std.sync.Shared.with_mutex(listeners, { mut open => open.push(move listener) })
         .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: HEARTBEAT_MS } }
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        if meta.route_id != EVENTS { return }
+        std.sync.Shared.with_mutex(listeners, { mut open => open.retain({ l => l.conn != meta.conn_id }) })
     }
 
     fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
