@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/akanyane/bloodline/compare/v0.1.0...v0.2.0) (2026-12-25)
+
+
+### Features
+
+* let people change and reset passwords ([afb3b49](https://github.com/akanyane/bloodline/commit/afb3b497a1907cbc691d9a03a85aca7483c9ce3d))
+
 ## 0.1.0 (2026-12-25)
 
 
