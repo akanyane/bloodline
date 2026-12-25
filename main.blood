@@ -41,7 +41,7 @@ pub fn main() -> u8 {
         let problem = try {
             let port = port_from(std.sys.Env.var("BLOODLINE_PORT"))?
             let path = std.sys.Env.var("BLOODLINE_DB") ?? "bloodline.db"
-            provide { sql.sqlite.Open(path, .{}), http.SseHub.Memory(http.SseHubConfig {}), bloodline.web.Chat.Live } {
+            provide { sql.sqlite.Open(path, .{}), http.SseHub.Memory(http.SseHubConfig {}), bloodline.web.Chat.Live(bloodline.auth.Cost {}) } {
                 bloodline.store.migrate()?
                 serve(port, path)?
             }

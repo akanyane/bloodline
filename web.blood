@@ -1,4 +1,5 @@
-/// HTTP routes for the chat: the page, a JSON API and one live event stream per room.
+/// HTTP routes for the chat: the page, accounts, a JSON API and one live event stream per room.
+/// Everything about rooms needs a login.
 namespace bloodline.web
 
 const INDEX: u32 = 1
@@ -8,17 +9,33 @@ const ROOMS: u32 = 4
 const HISTORY: u32 = 5
 const POST_MESSAGE: u32 = 6
 const EVENTS: u32 = 7
+const REGISTER: u32 = 8
+const LOGIN: u32 = 9
+const LOGOUT: u32 = 10
+const ME: u32 = 11
 
 const MAX_ROOM: u64 = 32
-const MAX_AUTHOR: u64 = 96
 const MAX_BODY: u64 = 4_000
 const HEARTBEAT_MS: u64 = 15_000
+const COOKIE: str = "bloodline_session"
 
 /// What a browser sends to post a message.
 @derive(std.Json)
 pub struct Draft {
-    pub author: str,
     pub body: str,
+}
+
+/// What a browser sends to log in or create an account.
+@derive(std.Json)
+pub struct Credentials {
+    pub name: str,
+    pub password: str,
+}
+
+/// Who is logged in.
+@derive(std.Json, Eq, Show)
+pub struct Me {
+    pub name: str,
 }
 
 /// Lowercase ASCII letters, digits and inner hyphens.
@@ -60,21 +77,64 @@ priv fn history(req: http.Request, room: str) -> http.Response needs { sql.Db, s
     } catch { e => database_error(e) }
 }
 
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// Other sites can't send this type without a CORS preflight, which this server never grants.
+priv fn sends_json(req: http.Request) -> bool {
+    (req.header("Content-Type") ?? "").starts_with("application/json")
+}
+
 /// Saves the message first, so everything published can also be read back from history.
-priv fn post_message(req: http.Request, room: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
-    // Other sites can't send this type without a CORS preflight, which this server never grants.
-    let media = req.header("Content-Type") ?? ""
-    if !media.starts_with("application/json") { return refuse(415, "send application/json") }
-    let draft = try { req.json<Draft>()? } catch { http.Answered { .. } => return refuse(422, "expected author and body") }
-    let author = draft.author.trim()
+priv fn post_message(req: http.Request, room: str, author: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
+    let draft = try { req.json<Draft>()? } catch { http.Answered { .. } => return refuse(422, "expected body") }
     let body = draft.body.trim()
-    if author.is_empty() || author.len() > MAX_AUTHOR { return refuse(422, "author must have 1 to $MAX_AUTHOR bytes") }
     if body.is_empty() || body.len() > MAX_BODY { return refuse(422, "body must have 1 to $MAX_BODY bytes") }
-    let now = std.sys.Clock.wall().ns / 1_000_000
     try {
-        let saved = bloodline.store.add(room, author, body, now)?
+        let saved = bloodline.store.add(room, author, body, now_ms())?
         let _ = http.SseHub.publish(room, http.SseFrame { event: "message", id: "${saved.id}", data: std.json.encode(saved) })
         http.Response.json(201, saved)
+    } catch { e => database_error(e) }
+}
+
+priv fn session_token(req: http.Request) -> Option<str> {
+    let .Some(cookies) = req.header("Cookie") else { return .None }
+    http.Cookie.get(cookies, COOKIE)
+}
+
+/// `Secure` is off because the server speaks plain HTTP, on this machine only.
+priv fn with_session(move answer: http.Response, token: str, max_age: u64) -> http.Response {
+    let options = http.CookieOptions { secure: false, same_site: .Strict, max_age: .Some(max_age) }
+    let .Some(cookie) = http.Cookie.format(COOKIE, token, options) else { return http.Response.status_json(500) }
+    answer.with_header("Set-Cookie", cookie)
+}
+
+priv fn enter(req: http.Request, is_new: bool, cost: bloodline.auth.Cost) -> http.Response
+    needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    let given = try { req.json<Credentials>()? } catch { http.Answered { .. } => return refuse(422, "expected name and password") }
+    try {
+        let session = if is_new {
+            bloodline.auth.register(given.name, given.password, cost, now_ms())?
+        } else {
+            bloodline.auth.login(given.name, given.password, cost, now_ms())?
+        }
+        let status: u16 = if is_new { 201 } else { 200 }
+        with_session(http.Response.json(status, Me { name: session.name.clone() }), session.token, bloodline.auth.SESSION_MS.to_u64() / 1_000)
+    } catch {
+        bloodline.auth.Error.BadName => http.Response.error_json(422, "bad_name", "names use 2 to 24 of a-z, 0-9 and hyphens"),
+        bloodline.auth.Error.BadPassword => http.Response.error_json(422, "bad_password", "passwords need 8 to 256 bytes"),
+        bloodline.auth.Error.NameTaken => http.Response.error_json(409, "name_taken", "that name is taken"),
+        bloodline.auth.Error.WrongLogin => http.Response.error_json(401, "wrong_login", "wrong name or password"),
+        bloodline.auth.Error.TooManyTries => http.Response.error_json(429, "too_many_tries", "wait 30 seconds"),
+        bloodline.auth.Error.Hashing | std.os.Errno { .. } => http.Response.status_json(500),
+        e => database_error(e),
+    }
+}
+
+priv fn leave(token: Option<str>) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    try {
+        if token is .Some(t) { bloodline.auth.logout(t)? }
+        with_session(http.Response.no_content(), "", 0)
     } catch { e => database_error(e) }
 }
 
@@ -82,11 +142,15 @@ priv fn asset(media: str, text: str) -> http.Outcome {
     .Reply(http.Response.text(200, text.clone()).with_content_type(media).with_header("Cache-Control", "no-cache"))
 }
 
-pub layer Chat.Live: http.Exchange needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
+pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", INDEX)?
         b.add(.Get, "/app.css", STYLE)?
         b.add(.Get, "/app.js", SCRIPT)?
+        b.add(.Post, "/api/register", REGISTER)?
+        b.add(.Post, "/api/login", LOGIN)?
+        b.add(.Post, "/api/logout", LOGOUT)?
+        b.add(.Get, "/api/me", ME)?
         b.add(.Get, "/api/rooms", ROOMS)?
         b.add(.Get, "/api/rooms/{room}/messages", HISTORY)?
         b.add(.Post, "/api/rooms/{room}/messages", POST_MESSAGE)?
@@ -98,11 +162,20 @@ pub layer Chat.Live: http.Exchange needs { sql.Db, http.SseHub, std.sys.Clock, s
         if meta.route_id == INDEX { return asset("text/html; charset=utf-8", bloodline.assets.PAGE) }
         if meta.route_id == STYLE { return asset("text/css; charset=utf-8", bloodline.assets.STYLE) }
         if meta.route_id == SCRIPT { return asset("text/javascript; charset=utf-8", bloodline.assets.SCRIPT) }
+        if req.method() is .Post && !sends_json(req) { return .Reply(refuse(415, "send application/json")) }
+        if meta.route_id == REGISTER || meta.route_id == LOGIN {
+            return .Reply(enter(req, meta.route_id == REGISTER, cost))
+        }
+        let token = session_token(req)
+        if meta.route_id == LOGOUT { return .Reply(leave(token)) }
+        let user = try { bloodline.auth.user_of(token ?? "", now_ms())? } catch { e => return .Reply(database_error(e)) }
+        let .Some(name) = user else { return .Reply(http.Response.error_json(401, "login_required", "log in first")) }
+        if meta.route_id == ME { return .Reply(http.Response.json(200, Me { name })) }
         if meta.route_id == ROOMS { return .Reply(list_rooms()) }
         let room = req.param(0) ?? ""
         if !is_room_name(room) { return .Reply(refuse(400, "room names use a-z, 0-9 and hyphens")) }
         if meta.route_id == HISTORY { return .Reply(history(req, room)) }
-        if meta.route_id == POST_MESSAGE { return .Reply(post_message(req, room)) }
+        if meta.route_id == POST_MESSAGE { return .Reply(post_message(req, room, name)) }
         if !http.SseHub.subscribe(meta.conn_id, room) { return .Reply(http.Response.status_json(503)) }
         .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: HEARTBEAT_MS } }
     }

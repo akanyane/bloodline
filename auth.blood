@@ -1,0 +1,122 @@
+/// Accounts, passwords and sessions, stored next to the chat history.
+namespace bloodline.auth
+
+/// How long a login lasts, in milliseconds (30 days).
+pub const SESSION_MS: i64 = 2_592_000_000
+const MIN_PASSWORD: u64 = 8
+const MAX_PASSWORD: u64 = 256
+const MAX_NAME: u64 = 24
+/// Wrong passwords in a row before an account has to wait.
+const MAX_FAILURES: i64 = 5
+const WAIT_MS: i64 = 30_000
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    BadName,
+    BadPassword,
+    NameTaken,
+    WrongLogin,
+    TooManyTries,
+    Hashing,
+}
+
+/// Work one password guess costs. Each account stores its own, so raising this keeps old logins valid.
+@derive(Copy)
+pub struct Cost {
+    pub mem_kib: u32 = 19_456,
+    pub iterations: u32 = 2,
+}
+
+/// A new login. `token` goes to the browser; the database only keeps its hash.
+pub struct Session {
+    pub name: str,
+    pub token: str,
+}
+
+@derive(sql.Row)
+priv struct Account {
+    id: i64,
+    salt: str,
+    hash: str,
+    mem_kib: u32,
+    iterations: u32,
+    failures: i64,
+    retry_at: i64,
+}
+
+/// 2 to 24 lowercase ASCII letters, digits and inner hyphens, so no two names look the same.
+pub fn is_user_name(name: str) -> bool {
+    name.len() >= 2 && name.len() <= MAX_NAME && bloodline.web.is_room_name(name)
+}
+
+priv fn hash_password(password: str, salt: str, cost: Cost) -> str fails { Error } {
+    let tag = std.crypto.argon2id(password, salt, cost.mem_kib, cost.iterations, 1, 32) catch { _ => fail Error.Hashing }
+    std.enc.hex_str(tag)
+}
+
+priv fn random_hex(bytes: u64) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    std.enc.hex_str(std.sys.Random.bytes(bytes)?)
+}
+
+priv fn token_hash(token: str) -> str { std.enc.hex_32(std.hash.blake3(token)) }
+
+priv fn open_session(user_id: i64, name: str, now: i64) -> Session needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let token = random_hex(32)?
+    let hash = token_hash(token)
+    let expires = now + SESSION_MS
+    let _ = sql"DELETE FROM sessions WHERE expires_at <= $now".exec()?
+    let _ = sql"INSERT INTO sessions(token_hash, user_id, expires_at) VALUES($hash, $user_id, $expires)".exec()?
+    Session { name: name.clone(), token }
+}
+
+/// Creates an account and logs it in.
+pub fn register(name: str, password: str, cost: Cost, now: i64) -> Session
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno, Error }
+{
+    if !is_user_name(name) { fail Error.BadName }
+    if password.len() < MIN_PASSWORD || password.len() > MAX_PASSWORD { fail Error.BadPassword }
+    let salt = random_hex(16)?
+    let hash = hash_password(password, salt, cost)?
+    let id = try {
+        sql"INSERT INTO users(name, salt, hash, mem_kib, iterations) VALUES($name, $salt, $hash, ${cost.mem_kib}, ${cost.iterations}) RETURNING id".scalar<i64>()?
+    } catch {
+        sql.Error.UniqueViolation => fail Error.NameTaken,
+        e => fail e,
+    }
+    open_session(id, name, now)?
+}
+
+pub fn login(name: str, password: str, cost: Cost, now: i64) -> Session
+    needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno, Error }
+{
+    if password.len() > MAX_PASSWORD { fail Error.WrongLogin }
+    let found = sql"SELECT id, salt, hash, mem_kib, iterations, failures, retry_at FROM users WHERE name = $name".query_opt<Account>()?
+    let .Some(account) = found else {
+        // Same work as a real account, so the answer time doesn't tell which names exist.
+        let _ = hash_password(password, "00000000000000000000000000000000", cost)?
+        fail Error.WrongLogin
+    }
+    if account.retry_at > now { fail Error.TooManyTries }
+    let hash = hash_password(password, account.salt, Cost { mem_kib: account.mem_kib, iterations: account.iterations })?
+    if !std.crypto.ct_eq(hash, account.hash) {
+        let failures = account.failures + 1
+        let locked = failures >= MAX_FAILURES
+        let kept: i64 = if locked { 0 } else { failures }
+        let retry_at: i64 = if locked { now + WAIT_MS } else { 0 }
+        let _ = sql"UPDATE users SET failures = $kept, retry_at = $retry_at WHERE id = ${account.id}".exec()?
+        fail Error.WrongLogin
+    }
+    let _ = sql"UPDATE users SET failures = 0, retry_at = 0 WHERE id = ${account.id}".exec()?
+    open_session(account.id, name, now)?
+}
+
+/// The name logged in with `token`, if that session exists and hasn't expired.
+pub fn user_of(token: str, now: i64) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let hash = token_hash(token)
+    sql"SELECT u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $hash AND s.expires_at > $now".scalar_opt<str>()?
+}
+
+pub fn logout(token: str) needs { sql.Db } fails { sql.Error } {
+    let hash = token_hash(token)
+    let _ = sql"DELETE FROM sessions WHERE token_hash = $hash".exec()?
+}

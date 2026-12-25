@@ -1,51 +1,140 @@
 namespace bloodline.web
 
-priv fn post(server: http.TestServer, room: str, author: str, body: str) -> http.TestRes needs { http.Exchange } {
-    server.post_json("/api/rooms/$room/messages", Draft { author: author.clone(), body: body.clone() })
+/// Cheap on purpose: tests check the rules around the password hash, not its strength.
+const COST: bloodline.auth.Cost = bloodline.auth.Cost { mem_kib: 8, iterations: 1 }
+const PASSWORD: str = "correta-123"
+
+/// Sends JSON with a session cookie.
+priv fn send(server: http.TestServer, target: str, cookie: str, json: str) -> http.TestRes needs { http.Exchange } {
+    server.call(http.TestReq.post(target).header("Cookie", cookie).body_json(json))
 }
 
-test "a posted message is saved, published and listed" {
-    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live } {
+priv fn read(server: http.TestServer, target: str, cookie: str) -> http.TestRes needs { http.Exchange } {
+    server.call(http.TestReq.get(target).header("Cookie", cookie))
+}
+
+priv fn credentials(name: str, password: str) -> str {
+    std.json.encode(Credentials { name: name.clone(), password: password.clone() })
+}
+
+/// The `name=value` part of the reply's cookie.
+priv fn cookie_of(res: http.TestRes) -> str {
+    let full = res.header("Set-Cookie") ?? ""
+    let end = full.find(";") ?? full.len()
+    full[0..end].clone()
+}
+
+test "a posted message is saved, published and signed with the account name" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
         bloodline.store.migrate()?
         let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
         let conn = http.ConnId { slot: 7, gen: 1 }
         assert http.SseHub.subscribe(conn, "jogos")
 
-        let made = post(server, "jogos", " Ana ", "Olá 'mundo' <b>\n")
+        let made = send(server, "/api/rooms/jogos/messages", ana, "{\"author\":\"caio\",\"body\":\" Olá 'mundo' <b>\\n\"}")
         assert made.status == 201
         let saved = std.json.decode<bloodline.store.Message>(std.bytes.to_str(made.body)?)?
-        assert saved.author == "Ana"
+        assert saved.author == "ana"
         assert saved.body == "Olá 'mundo' <b>"
 
         let sent = http.SseHub.drain_pending()
         assert sent.len() == 1
         assert std.json.decode<bloodline.store.Message>(sent[0].frame.data)? == saved
 
-        let listed = server.get("/api/rooms/jogos/messages")
+        let listed = read(server, "/api/rooms/jogos/messages", ana)
         assert std.json.decode<Vec<bloodline.store.Message>>(std.bytes.to_str(listed.body)?)? == [saved]
-        assert std.bytes.to_str(server.get("/api/rooms/geral/messages").body)? == "[]"
-        assert std.bytes.to_str(server.get("/api/rooms").body)?.contains("jogos")
+        assert std.bytes.to_str(read(server, "/api/rooms/geral/messages", ana).body)? == "[]"
+        assert std.bytes.to_str(read(server, "/api/rooms", ana).body)?.contains("jogos")
     }
 }
 
 test "bad requests are refused and nothing is saved" {
-    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
         bloodline.store.migrate()?
         let server = http.TestServer.new()?
-        assert post(server, "geral", "Ana", "   ").status == 422
-        assert post(server, "geral", "", "oi").status == 422
-        assert post(server, "Sala_1", "Ana", "oi").status == 400
-        assert server.call(http.TestReq.post("/api/rooms/geral/messages").body_text("{\"author\":\"a\",\"body\":\"b\"}")).status == 415
-        assert server.get("/api/rooms/geral/messages?after=x").status == 400
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        assert send(server, "/api/rooms/geral/messages", ana, "{\"body\":\"  \"}").status == 422
+        assert send(server, "/api/rooms/Sala_1/messages", ana, "{\"body\":\"oi\"}").status == 400
+        let plain = http.TestReq.post("/api/rooms/geral/messages").header("Cookie", ana).body_text("{\"body\":\"oi\"}")
+        assert server.call(plain).status == 415
+        assert read(server, "/api/rooms/geral/messages?after=x", ana).status == 400
         assert server.get("/nada").status == 404
         assert bloodline.store.latest("geral")?.is_empty()
+    }
+}
+
+test "rooms need a login, and logging out ends the session" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        for cookie in ["", "bloodline_session=", "bloodline_session=abc"] {
+            assert read(server, "/api/me", cookie).status == 401
+            assert read(server, "/api/rooms", cookie).status == 401
+            assert read(server, "/api/rooms/geral/messages", cookie).status == 401
+            assert read(server, "/api/rooms/geral/events", cookie).status == 401
+            assert send(server, "/api/rooms/geral/messages", cookie, "{\"body\":\"oi\"}").status == 401
+        }
+        let made = send(server, "/api/register", "", credentials("ana", PASSWORD))
+        assert made.status == 201
+        let set = made.header("Set-Cookie") ?? ""
+        assert set.contains("HttpOnly")
+        assert set.contains("SameSite=Strict")
+        let first = cookie_of(made)
+        let second = cookie_of(send(server, "/api/login", "", credentials("ana", PASSWORD)))
+        assert first != second
+        assert std.bytes.to_str(read(server, "/api/me", first).body)? == "{\"name\":\"ana\"}"
+        assert read(server, "/api/rooms/geral/events", first).status == 200
+
+        assert send(server, "/api/logout", first, "{}").status == 204
+        assert read(server, "/api/me", first).status == 401
+        assert read(server, "/api/me", second).status == 200
+    }
+}
+
+test "accounts refuse taken names, weak passwords and wrong logins" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        assert send(server, "/api/register", "", credentials("ana", PASSWORD)).status == 201
+        assert send(server, "/api/register", "", credentials("ana", "outra-senha")).status == 409
+        assert send(server, "/api/register", "", credentials("Ana", PASSWORD)).status == 422
+        assert send(server, "/api/register", "", credentials("caio", "curta")).status == 422
+        assert send(server, "/api/login", "", credentials("ana", "errada-123")).status == 401
+        assert send(server, "/api/login", "", credentials("ninguem", PASSWORD)).status == 401
+        assert sql"SELECT count(*) FROM users WHERE hash LIKE '%correta%' OR salt = ''".scalar<i64>()? == 0
+    }
+}
+
+priv fn login_error(password: str, now: i64) -> Option<bloodline.auth.Error> needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    try {
+        let _ = bloodline.auth.login("ana", password, COST, now)?
+        .None
+    } catch {
+        bloodline.auth.Error.WrongLogin => .Some(.WrongLogin),
+        bloodline.auth.Error.TooManyTries => .Some(.TooManyTries),
+        bloodline.auth.Error.BadName | bloodline.auth.Error.BadPassword | bloodline.auth.Error.NameTaken | bloodline.auth.Error.Hashing => .Some(.Hashing),
+        _ => ?,
+    }
+}
+
+test "five wrong passwords make the account wait, and sessions expire" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, sql.sqlite.Memory } {
+        bloodline.store.migrate()?
+        let session = bloodline.auth.register("ana", PASSWORD, COST, 0)?
+        for _ in 0..5u64 { assert login_error("errada-123", 1_000)? == .Some(.WrongLogin) }
+        assert login_error(PASSWORD, 1_000)? == .Some(.TooManyTries)
+        assert bloodline.auth.login("ana", PASSWORD, COST, 31_000)?.name == "ana"
+
+        assert bloodline.auth.user_of(session.token, bloodline.auth.SESSION_MS - 1)? == .Some("ana")
+        assert bloodline.auth.user_of(session.token, bloodline.auth.SESSION_MS)? == .None
     }
 }
 
 test "history pages forward and shows the newest page first" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         bloodline.store.migrate()?
-        for i in 1..=105i64 { let _ = bloodline.store.add("geral", "Ana", "m$i", i)? }
+        for i in 1..=105i64 { let _ = bloodline.store.add("geral", "ana", "m$i", i)? }
         let newest = bloodline.store.latest("geral")?
         assert newest.len() == 100
         assert newest[0].body == "m6"
