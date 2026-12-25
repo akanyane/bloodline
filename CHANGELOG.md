@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.1.0 (2026-12-25)
+
+
+### Features
+
+* add live web chat with SQLite history ([fa2da9f](https://github.com/akanyane/bloodline/commit/fa2da9f94a3401acc1a197716b5049f6e08cf388))
+* redesign the interface and add Release Please ([a8db5f5](https://github.com/akanyane/bloodline/commit/a8db5f542a140ffb8c33e8333e2733945afdd077))
+* require an account to read and send messages ([f0baf53](https://github.com/akanyane/bloodline/commit/f0baf530103467be18d8bb39f64dc30e20968a3d))
