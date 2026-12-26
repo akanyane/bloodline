@@ -19,6 +19,8 @@ const FRIENDS: u32 = 14
 const ADD_FRIEND: u32 = 15
 const REMOVE_FRIEND: u32 = 16
 const MARK_READ: u32 = 17
+const BLOCK: u32 = 18
+const UNBLOCK: u32 = 19
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -44,7 +46,7 @@ pub struct ReadMark {
     pub id: i64,
 }
 
-/// Who is logged in, or who to add as a friend.
+/// Who is logged in, or who to add or block.
 @derive(std.Json, Eq, Show)
 pub struct Me {
     pub name: str,
@@ -219,17 +221,46 @@ priv fn add_friend(req: http.Request, me: str) -> http.Response needs { sql.Db, 
     } catch {
         bloodline.friends.Error.Yourself => http.Response.error_json(422, "yourself", "that's your own name"),
         bloodline.friends.Error.NoAccount => http.Response.error_json(404, "no_account", "no account has that name"),
+        bloodline.friends.Error.Blocked => http.Response.error_json(403, "cannot_add", "you can't add that account"),
         e => database_error(e),
     }
+}
+
+/// Tells both people's pages, and closes their conversation if one is open.
+priv fn part(me: str, name: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) needs { http.SseHub } {
+    refresh_friends(me)
+    refresh_friends(name)
+    let room = bloodline.friends.room_of(me, name)
+    cut_streams(listeners, "unfriended", { l => l.room == room })
+}
+
+priv fn block(req: http.Request, me: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let given = try { req.json<Me>()? } catch { http.Answered { .. } => return refuse(422, "expected name") }
+    try {
+        bloodline.friends.block(me, given.name)?
+        part(me, given.name, listeners)
+        http.Response.no_content()
+    } catch {
+        bloodline.friends.Error.Yourself => http.Response.error_json(422, "yourself", "that's your own name"),
+        bloodline.friends.Error.NoAccount => http.Response.error_json(404, "no_account", "no account has that name"),
+        bloodline.friends.Error.Blocked => http.Response.status_json(500),
+        e => database_error(e),
+    }
+}
+
+/// Only `me` hears about it: the other person was never told of the block.
+priv fn unblock(me: str, name: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    try {
+        bloodline.friends.unblock(me, name)?
+        refresh_friends(me)
+        http.Response.no_content()
+    } catch { e => database_error(e) }
 }
 
 priv fn remove_friend(me: str, name: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
     try {
         bloodline.friends.remove(me, name)?
-        refresh_friends(me)
-        refresh_friends(name)
-        let room = bloodline.friends.room_of(me, name)
-        cut_streams(listeners, "unfriended", { l => l.room == room })
+        part(me, name, listeners)
         http.Response.no_content()
     } catch { e => database_error(e) }
 }
@@ -274,6 +305,8 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Get, "/api/friends", FRIENDS)?
         b.add(.Post, "/api/friends", ADD_FRIEND)?
         b.add(.Delete, "/api/friends/{name}", REMOVE_FRIEND)?
+        b.add(.Post, "/api/blocks", BLOCK)?
+        b.add(.Delete, "/api/blocks/{name}", UNBLOCK)?
         b.add(.Get, "/api/rooms", ROOMS)?
         b.add(.Get, "/api/rooms/{room}/messages", HISTORY)?
         b.add(.Post, "/api/rooms/{room}/messages", POST_MESSAGE)?
@@ -300,7 +333,9 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == ROOMS { return .Reply(list_rooms()) }
         if meta.route_id == FRIENDS { return .Reply(list_friends(name)) }
         if meta.route_id == ADD_FRIEND { return .Reply(add_friend(req, name)) }
+        if meta.route_id == BLOCK { return .Reply(block(req, name, listeners)) }
         let target = req.param(0) ?? ""
+        if meta.route_id == UNBLOCK { return .Reply(unblock(name, target)) }
         if meta.route_id == REMOVE_FRIEND { return .Reply(remove_friend(name, target, listeners)) }
         // `@name` is the private conversation with that friend.
         let is_private = target.starts_with("@")

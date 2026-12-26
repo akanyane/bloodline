@@ -59,6 +59,7 @@ It prints a new random password and ends the account's sessions. If the server i
 - Add someone by username. Once they accept, you can talk in private.
 - Private messages show when your friend has seen them, and unread ones are counted beside their name.
 - Removing a friend closes the conversation for both. The messages stay in the database and come back if you become friends again.
+- Blocking someone also removes them as a friend and refuses their requests until you unblock them. They aren't told, but they'll see that they can't add you.
 
 ## Releases
 
@@ -72,7 +73,7 @@ On GitHub, first turn on **Settings > Actions > General > Allow GitHub Actions t
 
 - Anyone who can reach the server can create an account and read every room, but not private conversations.
 - Private messages aren't encrypted: whoever has the database file can read them.
-- People can't be blocked, so someone you declined can ask again.
+- Blocking someone doesn't hide their messages in rooms.
 - Accounts have no email address, so only someone with access to the server can reset a forgotten password.
 - Don't put the server on the internet: it has no HTTPS, and Blood's cryptography is unaudited.
 

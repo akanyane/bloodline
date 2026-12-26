@@ -248,6 +248,38 @@ test "removing a friend closes the conversation for both" {
     }
 }
 
+test "blocked people can't ask again until they're unblocked" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let to_ana = "{\"name\":\"ana\"}"
+        let to_bia = "{\"name\":\"bia\"}"
+        assert send(server, "/api/friends", ana, to_bia).status == 204
+        assert send(server, "/api/friends", bia, to_ana).status == 204
+
+        assert send(server, "/api/blocks", "", to_bia).status == 401
+        assert send(server, "/api/blocks", ana, to_ana).status == 422
+        assert send(server, "/api/blocks", ana, "{\"name\":\"nobody\"}").status == 404
+        assert send(server, "/api/blocks", ana, to_bia).status == 204
+        assert send(server, "/api/blocks", ana, to_bia).status == 204
+        assert friends_of(server, ana)? == [bloodline.friends.Friend { name: "bia", state: "blocked", unread: 0, seen: 0 }]
+        assert friends_of(server, bia)?.is_empty()
+        assert read(server, "/api/rooms/@ana/messages", bia).status == 403
+        assert read(server, "/api/rooms/@bia/messages", ana).status == 403
+        assert send(server, "/api/friends", bia, to_ana).status == 403
+        assert send(server, "/api/friends", ana, to_bia).status == 403
+
+        // Only the one who blocked can lift it.
+        assert server.call(http.TestReq.new(.Delete, "/api/blocks/ana").header("Cookie", bia)).status == 204
+        assert send(server, "/api/friends", bia, to_ana).status == 403
+        assert server.call(http.TestReq.new(.Delete, "/api/blocks/bia").header("Cookie", ana)).status == 204
+        assert send(server, "/api/friends", bia, to_ana).status == 204
+        assert friends_of(server, ana)?[0].state == "received"
+    }
+}
+
 test "history pages both ways and shows the newest page first" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         bloodline.store.migrate()?
