@@ -13,6 +13,11 @@ priv fn read(server: http.TestServer, target: str, cookie: str) -> http.TestRes 
     server.call(http.TestReq.get(target).header("Cookie", cookie))
 }
 
+/// Sends a DELETE and returns its status.
+priv fn remove(server: http.TestServer, target: str, cookie: str) -> u16 needs { http.Exchange } {
+    server.call(http.TestReq.new(.Delete, target).header("Cookie", cookie)).status
+}
+
 priv fn credentials(name: str, password: str) -> str {
     std.json.encode(Credentials { name: name.clone(), password: password.clone() })
 }
@@ -313,6 +318,54 @@ test "friends see who is online and typing, and strangers don't" {
         }
         assert events == ["typing", "presence"]
         assert !friends_of(server, ana)?[0].online
+    }
+}
+
+test "only the author deletes a message, and its text is gone" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let saved = std.json.decode<bloodline.store.Message>(std.bytes.to_str(send(server, "/api/rooms/general/messages", ana, "{\"body\":\"secret\"}").body)?)?
+        let page = http.ConnId { slot: 90, gen: 1 }
+        assert http.SseHub.subscribe(page, "general")
+        let _ = http.SseHub.drain_pending()
+
+        assert remove(server, "/api/rooms/general/messages/${saved.id}", "") == 401
+        assert remove(server, "/api/rooms/general/messages/${saved.id}", bia) == 404
+        assert remove(server, "/api/rooms/games/messages/${saved.id}", ana) == 404
+        assert remove(server, "/api/rooms/general/messages/x", ana) == 400
+        assert bloodline.store.latest("general")?[0].body == "secret"
+        assert http.SseHub.drain_pending().is_empty()
+
+        assert remove(server, "/api/rooms/general/messages/${saved.id}", ana) == 204
+        assert remove(server, "/api/rooms/general/messages/${saved.id}", ana) == 404
+        let left = bloodline.store.latest("general")?
+        assert left.len() == 1
+        assert left[0].body.is_empty()
+        let sent = http.SseHub.drain_pending()
+        assert sent.len() == 1
+        assert sent[0].frame.event == "deleted"
+        assert sent[0].frame.data == "{\"id\":${saved.id}}"
+    }
+}
+
+test "a deleted private message is no longer unread" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let caio = cookie_of(send(server, "/api/register", "", credentials("caio", PASSWORD)))
+        assert send(server, "/api/friends", ana, "{\"name\":\"bia\"}").status == 204
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+        let saved = std.json.decode<bloodline.store.Message>(std.bytes.to_str(send(server, "/api/rooms/@bia/messages", ana, "{\"body\":\"oops\"}").body)?)?
+        assert friends_of(server, bia)?[0].unread == 1
+        assert remove(server, "/api/rooms/@bia/messages/${saved.id}", caio) == 403
+        assert remove(server, "/api/rooms/@ana/messages/${saved.id}", bia) == 404
+        assert remove(server, "/api/rooms/@bia/messages/${saved.id}", ana) == 204
+        assert friends_of(server, bia)?[0].unread == 0
     }
 }
 
