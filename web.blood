@@ -87,17 +87,18 @@ priv fn list_rooms() -> http.Response needs { sql.Db, std.sys.Stdio } {
     try { http.Response.json(200, bloodline.store.rooms()?) } catch { e => database_error(e) }
 }
 
+/// The newest page, or the one next to a message with `?after=ID` or `?before=ID`.
 priv fn history(req: http.Request, room: str) -> http.Response needs { sql.Db, std.sys.Stdio } {
-    let query = std.bytes.to_str(req.query()) ?? ""
-    let since = http.Form.get_cloned(http.Form.parse(query), "after")
+    let form = http.Form.parse(std.bytes.to_str(req.query()) ?? "")
+    let after = http.Form.get_cloned(form, "after")
+    let near = if after.is_some() { after.clone() } else { http.Form.get_cloned(form, "before") }
+    let .Some(text) = near else {
+        return try { http.Response.json(200, bloodline.store.latest(room)?) } catch { e => database_error(e) }
+    }
+    let id = std.num.parse_i64(text) catch { std.Malformed { .. } | std.Overflow { .. } => return refuse(400, "expected a message id") }
     try {
-        match since {
-            .None => http.Response.json(200, bloodline.store.latest(room)?),
-            .Some(text) => {
-                let id = std.num.parse_i64(text) catch { std.Malformed { .. } | std.Overflow { .. } => return refuse(400, "after must be a message id") }
-                http.Response.json(200, bloodline.store.after(room, id)?)
-            },
-        }
+        let page = if after.is_some() { bloodline.store.after(room, id)? } else { bloodline.store.before(room, id)? }
+        http.Response.json(200, page)
     } catch { e => database_error(e) }
 }
 

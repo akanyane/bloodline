@@ -59,6 +59,7 @@ test "bad requests are refused and nothing is saved" {
         let plain = http.TestReq.post("/api/rooms/general/messages").header("Cookie", ana).body_text("{\"body\":\"hi\"}")
         assert server.call(plain).status == 415
         assert read(server, "/api/rooms/general/messages?after=x", ana).status == 400
+        assert read(server, "/api/rooms/general/messages?before=x", ana).status == 400
         assert server.get("/missing").status == 404
         assert bloodline.store.latest("general")?.is_empty()
     }
@@ -185,7 +186,7 @@ test "a reset gives a new password and ends every session" {
     }
 }
 
-test "history pages forward and shows the newest page first" {
+test "history pages both ways and shows the newest page first" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         bloodline.store.migrate()?
         for i in 1..=105i64 { let _ = bloodline.store.add("general", "ana", "m$i", i)? }
@@ -196,6 +197,12 @@ test "history pages forward and shows the newest page first" {
         let rest = bloodline.store.after("general", newest[97].id)?
         assert rest.len() == 2
         assert rest[0].body == "m104"
+        let _ = bloodline.store.add("games", "ana", "elsewhere", 106)?
+        let older = bloodline.store.before("general", newest[0].id)?
+        assert older.len() == 5
+        assert older[0].body == "m1"
+        assert older[4].body == "m5"
+        assert bloodline.store.before("general", older[0].id)?.is_empty()
     }
 }
 
