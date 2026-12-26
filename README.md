@@ -35,6 +35,8 @@ Use `127.0.0.1` rather than `localhost`. Browsers send `localhost` the cookies o
 
 Before you commit, run `blood check`, `blood lint` and `blood test`.
 
+GitHub runs the same checks on every pull request, then builds the program and starts it.
+
 ## Accounts
 
 - Passwords are stored with Argon2id and a salt per account.
