@@ -96,6 +96,9 @@ pub const PAGE: str = r##"<!doctype html>
       <button id="unfriend" type="button" class="icon" aria-label="Remove friend" title="Remove friend" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-4 3-6 7-6s7 2 7 6M16 11h6"/></svg>
       </button>
+      <button id="block" type="button" class="icon" aria-label="Block" title="Block" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M5.6 5.6l12.8 12.8"/></svg>
+      </button>
       <span id="status" role="status" data-state="wait">Connecting</span>
     </header>
     <div class="scroll" id="scroll" tabindex="0" aria-label="Messages">
@@ -226,6 +229,11 @@ dialog .error, #password-done { margin-top: 1rem; }
 #friends .request small { display: block; color: var(--muted); font-size: .8125rem; }
 .small { padding: .3rem .7rem; border-radius: .5rem; background: var(--button); color: #fff; font-size: .875rem; font-weight: 600; }
 .small:hover { background: var(--button-hover); }
+.plain { background: none; color: var(--text); border: 1px solid var(--field-line); }
+.plain:hover { background: var(--hover); }
+#friends .request { flex-wrap: wrap; }
+.choices { display: flex; gap: .35rem; width: 100%; }
+.choices .small { flex: 1; padding-inline: .25rem; }
 .count { min-width: 1.4rem; padding: 0 .4rem; border-radius: 1rem; background: var(--button); color: #fff; font-size: .8125rem; font-weight: 600; text-align: center; }
 .quick { display: flex; gap: .25rem; padding: .5rem 2px 0; }
 .quick input { flex: 1; min-width: 0; font-size: .9375rem; }
@@ -509,17 +517,10 @@ async function loadRooms() {
   }));
 }
 
-function iconButton(label, path, action) {
-  const button = make('button', 'icon');
+function smallButton(text, name, action) {
+  const button = make('button', 'small plain', text);
   button.type = 'button';
-  button.title = label;
-  button.setAttribute('aria-label', label);
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  line.setAttribute('d', path);
-  svg.append(line);
-  button.append(svg);
+  button.setAttribute('aria-label', text + ' ' + name);
   button.addEventListener('click', action);
   return button;
 }
@@ -544,18 +545,19 @@ function friendItem(friend) {
     item.append(link);
     return item;
   }
-  const received = friend.state === 'received';
-  who.append(make('small', '', received ? 'Wants to be friends' : 'Request sent'));
+  const name = friend.name;
+  const note = { received: 'Wants to be friends', sent: 'Request sent', blocked: 'Blocked' };
+  who.append(make('small', '', note[friend.state]));
   item.append(avatar, who);
-  if (received) {
-    const accept = make('button', 'small', 'Accept');
-    accept.type = 'button';
-    accept.setAttribute('aria-label', 'Accept ' + friend.name);
-    accept.addEventListener('click', () => addFriend(friend.name));
-    item.append(accept);
+  if (friend.state === 'blocked') item.append(smallButton('Unblock', name, () => drop('/api/blocks/', name)));
+  if (friend.state === 'sent') item.append(smallButton('Cancel', name, () => drop('/api/friends/', name)));
+  if (friend.state === 'received') {
+    const accept = smallButton('Accept', name, () => sendName('/api/friends', name));
+    accept.className = 'small';
+    const choices = make('div', 'choices');
+    choices.append(accept, smallButton('Decline', name, () => drop('/api/friends/', name)), smallButton('Block', name, () => block(name)));
+    item.append(choices);
   }
-  const label = (received ? 'Decline ' : 'Cancel request to ') + friend.name;
-  item.append(iconButton(label, 'M6 6l12 12M18 6L6 18', () => removeFriend(friend.name)));
   return item;
 }
 
@@ -564,7 +566,7 @@ async function loadFriends() {
   const list = await getJson('/api/friends');
   if (asked !== friendsAsked || !me) return;
   friends = list;
-  const order = { received: 0, friend: 1, sent: 2 };
+  const order = { received: 0, friend: 1, sent: 2, blocked: 3 };
   list.sort((a, b) => order[a.state] - order[b.state]);
   $('friends').replaceChildren(...list.map(friendItem));
   $('menu').toggleAttribute('data-alert', list.some((f) => f.state === 'received' || (f.unread && room !== '@' + f.name)));
@@ -587,17 +589,24 @@ function markRead() {
   post('/api/rooms/' + room + '/read', { id: lastId }).catch(() => {});
 }
 
-async function addFriend(name) {
+function block(name) {
+  if (confirm('Block ' + name + '? They won’t be able to send you friend requests, and your private conversation will close. They can still talk in rooms.')) sendName('/api/blocks', name);
+}
+
+// Asks for, accepts or blocks someone, depending on `url`.
+async function sendName(url, name) {
   showText('friend-note', '');
   try {
-    const res = await post('/api/friends', { name });
+    const res = await post(url, { name });
     if (res.status === 401) { showLogin(); return false; }
     if (res.ok) {
       await loadFriends();
+      leaveIfNotFriends();
       return true;
     }
     const code = (await res.json()).code;
-    const reasons = { no_account: 'No account is called ' + name + '.', yourself: 'That’s your own username.' };
+    const reasons = { no_account: 'No account is called ' + name + '.', yourself: 'That’s your own username.', cannot_add: 'You can’t add ' + name + '.' };
+    if (friends.some((f) => f.name === name && f.state === 'blocked')) reasons.cannot_add = 'Unblock ' + name + ' first.';
     showText('friend-note', reasons[code] || 'Something went wrong. Try again.');
   } catch {
     showText('friend-note', 'Can’t reach the server. Try again.');
@@ -605,10 +614,11 @@ async function addFriend(name) {
   return false;
 }
 
-async function removeFriend(name) {
+// Removes a friend, a request or a block, depending on `url`.
+async function drop(url, name) {
   showText('friend-note', '');
   try {
-    const res = await fetch('/api/friends/' + name, { method: 'DELETE' });
+    const res = await fetch(url + name, { method: 'DELETE' });
     if (res.status === 401) { showLogin(); return; }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     await loadFriends();
@@ -655,6 +665,7 @@ function enter() {
   document.title = name + ' · Bloodline';
   $('empty-text').textContent = isPrivate() ? 'Only you and ' + name + ' are in this conversation.' : 'Say something and start this room’s line.';
   $('unfriend').hidden = !isPrivate();
+  $('block').hidden = !isPrivate();
   setStatus('wait', 'Connecting');
   if ($('sidebar').matches(':popover-open')) $('sidebar').hidePopover();
   loadRooms().catch(() => {});
@@ -856,13 +867,15 @@ $('new-room').addEventListener('submit', (event) => {
 $('new-friend').addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = $('friend-name').value.trim().replace(/^@/, '').toLowerCase();
-  if (name && await addFriend(name)) $('friend-name').value = '';
+  if (name && await sendName('/api/friends', name)) $('friend-name').value = '';
 });
 
 $('unfriend').addEventListener('click', () => {
   const name = room.slice(1);
-  if (confirm('Remove ' + name + ' from your friends? You’ll both lose access to this conversation unless you become friends again.')) removeFriend(name);
+  if (confirm('Remove ' + name + ' from your friends? You’ll both lose access to this conversation unless you become friends again.')) drop('/api/friends/', name);
 });
+
+$('block').addEventListener('click', () => block(room.slice(1)));
 
 document.addEventListener('visibilitychange', markRead);
 

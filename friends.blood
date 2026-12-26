@@ -1,4 +1,4 @@
-/// Friend requests, friends and their private conversations.
+/// Friend requests, friends, their private conversations and blocked people.
 namespace bloodline.friends
 
 @derive(Copy, Eq, Show)
@@ -6,13 +6,15 @@ pub enum Error {
     /// The request names the account that sends it.
     Yourself,
     NoAccount,
+    /// One of the two blocked the other.
+    Blocked,
 }
 
 /// Another account, as seen by the one asking.
 @derive(std.Json, Eq, Show)
 pub struct Friend {
     pub name: str,
-    /// `friend`, `received` (waiting for you) or `sent` (waiting for them).
+    /// `friend`, `received` (waiting for you), `sent` (waiting for them) or `blocked` (by you).
     pub state: str,
     /// Their messages you haven't read.
     pub unread: i64,
@@ -55,10 +57,17 @@ pub fn are_friends(a: str, b: str) -> bool needs { sql.Db } fails { sql.Error } 
     }
 }
 
-/// Sends `name` a request from `me`, or accepts the one `name` already sent.
-pub fn ask(me: str, name: str) needs { sql.Db } fails { sql.Error, Error } {
+/// Fails unless `name` is an account other than `me`.
+priv fn check_other(me: str, name: str) needs { sql.Db } fails { sql.Error, Error } {
     if me == name { fail Error.Yourself }
     if sql"SELECT count(*) FROM users WHERE name = $name".scalar<i64>()? == 0 { fail Error.NoAccount }
+}
+
+/// Sends `name` a request from `me`, or accepts the one `name` already sent.
+pub fn ask(me: str, name: str) needs { sql.Db } fails { sql.Error, Error } {
+    check_other(me, name)?
+    let blocks = sql"SELECT count(*) FROM blocks WHERE (user = $me AND blocked = $name) OR (user = $name AND blocked = $me)".scalar<i64>()?
+    if blocks > 0 { fail Error.Blocked }
     let (low, high) = pair(me, name)
     match find(me, name)? {
         .None => {
@@ -78,6 +87,18 @@ pub fn remove(me: str, name: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM friendships WHERE low = $low AND high = $high".exec()?
 }
 
+/// Ends any friendship or request with `name`, and refuses new requests until `unblock`.
+pub fn block(me: str, name: str) needs { sql.Db } fails { sql.Error, Error } {
+    check_other(me, name)?
+    let _ = sql"INSERT OR IGNORE INTO blocks(user, blocked) VALUES($me, $name)".exec()?
+    remove(me, name)?
+}
+
+/// Lifts the block by `me`. One by `name` stays.
+pub fn unblock(me: str, name: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM blocks WHERE user = $me AND blocked = $name".exec()?
+}
+
 priv fn last_read(user: str, room: str) -> i64 needs { sql.Db } fails { sql.Error } {
     sql"SELECT coalesce(max(message_id), 0) FROM last_read WHERE user = $user AND room = $room".scalar<i64>()?
 }
@@ -90,7 +111,7 @@ pub fn mark_read(user: str, room: str, id: i64) -> bool needs { sql.Db } fails {
     true
 }
 
-/// Friends and open requests of `me`, by name.
+/// Friends, open requests and people blocked by `me`, by name within each kind.
 pub fn list(me: str) -> Vec<Friend> needs { sql.Db } fails { sql.Error } {
     let links = sql"SELECT CASE WHEN low = $me THEN high ELSE low END AS name, CASE WHEN accepted = 1 THEN 'friend' WHEN asked_by = $me THEN 'sent' ELSE 'received' END AS state FROM friendships WHERE low = $me OR high = $me ORDER BY 1".query_as<Link>()?
     let friends: Vec<Friend> = []
@@ -105,5 +126,7 @@ pub fn list(me: str) -> Vec<Friend> needs { sql.Db } fails { sql.Error } {
         }
         friends.push(Friend { name: link.name.clone(), state: link.state.clone(), unread, seen })
     }
+    let blocked = sql"SELECT blocked AS name, 'blocked' AS state FROM blocks WHERE user = $me ORDER BY blocked".query_as<Link>()?
+    for link in blocked { friends.push(Friend { name: link.name.clone(), state: link.state.clone(), unread: 0, seen: 0 }) }
     friends
 }

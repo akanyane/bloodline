@@ -90,6 +90,17 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
                 );
                 """,
         },
+        sql.Migration {
+            version: 5,
+            name: "create_blocks",
+            up: """
+                CREATE TABLE blocks(
+                    user TEXT NOT NULL REFERENCES users(name),
+                    blocked TEXT NOT NULL REFERENCES users(name),
+                    PRIMARY KEY(user, blocked)
+                );
+                """,
+        },
     ]
     let _ = sql.migrate(migrations)?
 }
