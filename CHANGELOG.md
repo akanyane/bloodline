@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/akanyane/bloodline/compare/v0.4.0...v0.5.0) (2026-12-26)
+
+
+### Features
+
+* show who is online and typing ([#9](https://github.com/akanyane/bloodline/issues/9)) ([8562c13](https://github.com/akanyane/bloodline/commit/8562c13e13090ee52e3b5ecd9455c26d4f369245))
+
 ## [0.4.0](https://github.com/akanyane/bloodline/compare/v0.3.0...v0.4.0) (2026-12-26)
 
 
