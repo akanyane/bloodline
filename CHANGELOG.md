@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/akanyane/bloodline/compare/v0.2.0...v0.3.0) (2026-12-26)
+
+
+### Features
+
+* add friends and private conversations ([#5](https://github.com/akanyane/bloodline/issues/5)) ([21e898a](https://github.com/akanyane/bloodline/commit/21e898a88271d00f228fa38f98f4c8ad0c7bedff))
+* load older messages and show when each was sent ([#4](https://github.com/akanyane/bloodline/issues/4)) ([737f7f1](https://github.com/akanyane/bloodline/commit/737f7f155811de09b0da1e754b9e64972707ff9e))
+
 ## [0.2.0](https://github.com/akanyane/bloodline/compare/v0.1.0...v0.2.0) (2026-12-25)
 
 
