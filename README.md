@@ -9,6 +9,7 @@ The server uses only Blood's own packages. The page is plain HTML, CSS and JavaS
 You need Blood 0.0.23 and Clang 16 or newer.
 
 ```sh
+blood pkg fetch
 blood build -o ./bloodline
 ./bloodline
 ```
@@ -34,6 +35,8 @@ Use `127.0.0.1` rather than `localhost`. Browsers send `localhost` the cookies o
 | `web_tests.blood` | Tests |
 
 Before you commit, run `blood check`, `blood lint` and `blood test`.
+
+GitHub runs the same checks on every pull request, then builds the program and starts it.
 
 ## Accounts
 
