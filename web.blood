@@ -21,6 +21,7 @@ const REMOVE_FRIEND: u32 = 16
 const MARK_READ: u32 = 17
 const BLOCK: u32 = 18
 const UNBLOCK: u32 = 19
+const TYPING: u32 = 20
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -188,12 +189,14 @@ priv fn change_password(req: http.Request, name: str, token: str, cost: bloodlin
     }
 }
 
-priv fn leave(token: Option<str>, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+priv fn leave(token: Option<str>, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
     try {
         if token is .Some(t) {
+            let user = bloodline.auth.user_of(t, now_ms())?
             bloodline.auth.logout(t)?
             let session = bloodline.auth.token_hash(t)
             cut_streams(listeners, "logout", { l => l.session == session })
+            if user is .Some(name) { announce(name) }
         }
         with_session(http.Response.no_content(), "", 0)
     } catch { e => database_error(e) }
@@ -207,8 +210,35 @@ priv fn refresh_friends(name: str) needs { http.SseHub } {
     let _ = http.SseHub.publish(user_topic(name), http.SseFrame { event: "friends", data: "{}" })
 }
 
-priv fn list_friends(me: str) -> http.Response needs { sql.Db, std.sys.Stdio } {
-    try { http.Response.json(200, bloodline.friends.list(me)?) } catch { e => database_error(e) }
+/// Tells the friends of `name` that they may have come online or gone offline.
+priv fn announce(name: str) needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let friends = try { bloodline.friends.names(name)? } catch {
+        e => {
+            std.sys.Stdio.eprintln("bloodline: database error: $e")
+            return
+        },
+    }
+    for friend in friends { let _ = http.SseHub.publish(user_topic(friend), http.SseFrame { event: "presence", data: "{}" }) }
+}
+
+/// Everyone with an open stream. A name repeats for each one.
+priv fn online_names(listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> Vec<str> {
+    std.sync.Shared.with_mutex(listeners, { mut open =>
+        let names: Vec<str> = []
+        for l in open { names.push(l.user.clone()) }
+        names
+    })
+}
+
+/// Shows "typing" to whoever has this conversation open. Nothing is stored.
+priv fn show_typing(me: str, room: str) -> http.Response needs { http.SseHub } {
+    let _ = http.SseHub.publish(room, http.SseFrame { event: "typing", data: std.json.encode(Me { name: me.clone() }) })
+    http.Response.no_content()
+}
+
+priv fn list_friends(me: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    let online = online_names(listeners)
+    try { http.Response.json(200, bloodline.friends.list(me, online)?) } catch { e => database_error(e) }
 }
 
 priv fn add_friend(req: http.Request, me: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
@@ -311,6 +341,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Get, "/api/rooms/{room}/messages", HISTORY)?
         b.add(.Post, "/api/rooms/{room}/messages", POST_MESSAGE)?
         b.add(.Post, "/api/rooms/{room}/read", MARK_READ)?
+        b.add(.Post, "/api/rooms/{room}/typing", TYPING)?
         b.add_stream(.Get, "/api/rooms/{room}/events", EVENTS)?
     }
 
@@ -331,7 +362,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == CHANGE_PASSWORD { return .Reply(change_password(req, name, token ?? "", cost, listeners)) }
         if meta.route_id == ME { return .Reply(http.Response.json(200, Me { name })) }
         if meta.route_id == ROOMS { return .Reply(list_rooms()) }
-        if meta.route_id == FRIENDS { return .Reply(list_friends(name)) }
+        if meta.route_id == FRIENDS { return .Reply(list_friends(name, listeners)) }
         if meta.route_id == ADD_FRIEND { return .Reply(add_friend(req, name)) }
         if meta.route_id == BLOCK { return .Reply(block(req, name, listeners)) }
         let target = req.param(0) ?? ""
@@ -351,17 +382,28 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         }
         if meta.route_id == POST_MESSAGE && is_private { return .Reply(post_private(req, name, friend)) }
         let room = if is_private { bloodline.friends.room_of(name, friend) } else { target.clone() }
+        if meta.route_id == TYPING {
+            return .Reply(if is_private { show_typing(name, room) } else { http.Response.status_json(404) })
+        }
         if meta.route_id == HISTORY { return .Reply(history(req, room)) }
         if meta.route_id == POST_MESSAGE { return .Reply(post_message(req, room, name)) }
         if !http.SseHub.subscribe(meta.conn_id, room) || !http.SseHub.subscribe(meta.conn_id, user_topic(name)) { return .Reply(http.Response.status_json(503)) }
-        let listener = Listener { conn: meta.conn_id, user: name, session: bloodline.auth.token_hash(token ?? ""), room }
+        let is_first = !online_names(listeners).contains(name)
+        let listener = Listener { conn: meta.conn_id, user: name.clone(), session: bloodline.auth.token_hash(token ?? ""), room }
         std.sync.Shared.with_mutex(listeners, { mut open => open.push(move listener) })
+        if is_first { announce(name) }
         .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: HEARTBEAT_MS } }
     }
 
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         if meta.route_id != EVENTS { return }
-        std.sync.Shared.with_mutex(listeners, { mut open => open.retain({ l => l.conn != meta.conn_id }) })
+        let left = std.sync.Shared.with_mutex(listeners, { mut open =>
+            let user: Option<str> = .None
+            for l in open { if l.conn == meta.conn_id { user = .Some(l.user.clone()) } }
+            open.retain({ l => l.conn != meta.conn_id })
+            user
+        })
+        if left is .Some(name) { if !online_names(listeners).contains(name) { announce(name) } }
     }
 
     fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {

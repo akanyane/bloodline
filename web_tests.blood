@@ -214,8 +214,8 @@ test "friends talk in private, and nobody else gets in" {
         let made = send(server, "/api/rooms/@ana/messages", bia, hi)
         assert made.status == 201
         let saved = std.json.decode<bloodline.store.Message>(std.bytes.to_str(made.body)?)?
-        assert friends_of(server, ana)? == [bloodline.friends.Friend { name: "bia", state: "friend", unread: 1, seen: saved.id }]
-        assert friends_of(server, bia)? == [bloodline.friends.Friend { name: "ana", state: "friend", unread: 0, seen: 0 }]
+        assert friends_of(server, ana)? == [bloodline.friends.Friend { name: "bia", state: "friend", unread: 1, seen: saved.id, online: false }]
+        assert friends_of(server, bia)? == [bloodline.friends.Friend { name: "ana", state: "friend", unread: 0, seen: 0, online: false }]
         assert std.bytes.to_str(read(server, "/api/rooms/@bia/messages", ana).body)?.contains("hi")
         assert send(server, "/api/rooms/@bia/read", ana, "{\"id\":${saved.id}}").status == 204
         assert friends_of(server, ana)?[0].unread == 0
@@ -264,7 +264,7 @@ test "blocked people can't ask again until they're unblocked" {
         assert send(server, "/api/blocks", ana, "{\"name\":\"nobody\"}").status == 404
         assert send(server, "/api/blocks", ana, to_bia).status == 204
         assert send(server, "/api/blocks", ana, to_bia).status == 204
-        assert friends_of(server, ana)? == [bloodline.friends.Friend { name: "bia", state: "blocked", unread: 0, seen: 0 }]
+        assert friends_of(server, ana)? == [bloodline.friends.Friend { name: "bia", state: "blocked", unread: 0, seen: 0, online: false }]
         assert friends_of(server, bia)?.is_empty()
         assert read(server, "/api/rooms/@ana/messages", bia).status == 403
         assert read(server, "/api/rooms/@bia/messages", ana).status == 403
@@ -277,6 +277,42 @@ test "blocked people can't ask again until they're unblocked" {
         assert server.call(http.TestReq.new(.Delete, "/api/blocks/bia").header("Cookie", ana)).status == 204
         assert send(server, "/api/friends", bia, to_ana).status == 204
         assert friends_of(server, ana)?[0].state == "received"
+    }
+}
+
+test "friends see who is online and typing, and strangers don't" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let caio = cookie_of(send(server, "/api/register", "", credentials("caio", PASSWORD)))
+        assert send(server, "/api/friends", ana, "{\"name\":\"bia\"}").status == 204
+        assert read(server, "/api/rooms/general/events", bia).status == 200
+        // A request alone doesn't show it.
+        assert !friends_of(server, ana)?[0].online
+
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+        assert friends_of(server, ana)?[0].online
+        assert !friends_of(server, bia)?[0].online
+
+        let page = http.ConnId { slot: 90, gen: 1 }
+        let stranger = http.ConnId { slot: 91, gen: 1 }
+        assert http.SseHub.subscribe(page, "~ana")
+        assert http.SseHub.subscribe(page, bloodline.friends.room_of("ana", "bia"))
+        assert http.SseHub.subscribe(stranger, "~caio")
+        let _ = http.SseHub.drain_pending()
+        assert send(server, "/api/rooms/@ana/typing", bia, "{}").status == 204
+        assert send(server, "/api/rooms/@ana/typing", caio, "{}").status == 403
+        assert send(server, "/api/rooms/general/typing", bia, "{}").status == 404
+        assert send(server, "/api/logout", bia, "{}").status == 204
+        let events: Vec<str> = []
+        for d in http.SseHub.drain_pending() {
+            assert d.conn != stranger
+            if d.conn == page { events.push(d.frame.event.clone()) }
+        }
+        assert events == ["typing", "presence"]
+        assert !friends_of(server, ana)?[0].online
     }
 }
 
