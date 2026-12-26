@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/akanyane/bloodline/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+
+### Features
+
+* let people block others ([#7](https://github.com/akanyane/bloodline/issues/7)) ([6905f84](https://github.com/akanyane/bloodline/commit/6905f84630f63af0f72e40c5ee3a91069b268beb))
+
 ## [0.3.0](https://github.com/akanyane/bloodline/compare/v0.2.0...v0.3.0) (2026-12-26)
 
 
