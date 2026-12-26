@@ -40,7 +40,10 @@ jobs:
         run: blood check
 
       - name: Lint
-        run: blood lint
+        # Lint exits 0 even with advice, so look for the clean result.
+        run: |
+          blood lint 2>&1 | tee "$RUNNER_TEMP/lint.txt"
+          grep -qx 'ok: 0 lint findings' "$RUNNER_TEMP/lint.txt"
 
       - name: Test
         run: blood test
