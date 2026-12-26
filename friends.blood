@@ -1,0 +1,109 @@
+/// Friend requests, friends and their private conversations.
+namespace bloodline.friends
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// The request names the account that sends it.
+    Yourself,
+    NoAccount,
+}
+
+/// Another account, as seen by the one asking.
+@derive(std.Json, Eq, Show)
+pub struct Friend {
+    pub name: str,
+    /// `friend`, `received` (waiting for you) or `sent` (waiting for them).
+    pub state: str,
+    /// Their messages you haven't read.
+    pub unread: i64,
+    /// The last message they have read, or 0.
+    pub seen: i64,
+}
+
+@derive(sql.Row)
+priv struct Link {
+    name: str,
+    state: str,
+}
+
+@derive(sql.Row)
+priv struct Friendship {
+    asked_by: str,
+    accepted: i64,
+}
+
+/// The two names in order, so each pair has one row and one conversation.
+priv fn pair(a: str, b: str) -> (str, str) {
+    if a < b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) }
+}
+
+/// Where the messages of two friends are stored. Room names can't have an `@`, so no room matches it.
+pub fn room_of(a: str, b: str) -> str {
+    let (low, high) = pair(a, b)
+    "@$low:$high"
+}
+
+priv fn find(a: str, b: str) -> Option<Friendship> needs { sql.Db } fails { sql.Error } {
+    let (low, high) = pair(a, b)
+    sql"SELECT asked_by, accepted FROM friendships WHERE low = $low AND high = $high".query_opt<Friendship>()?
+}
+
+pub fn are_friends(a: str, b: str) -> bool needs { sql.Db } fails { sql.Error } {
+    match find(a, b)? {
+        .Some(f) => f.accepted == 1,
+        .None => false,
+    }
+}
+
+/// Sends `name` a request from `me`, or accepts the one `name` already sent.
+pub fn ask(me: str, name: str) needs { sql.Db } fails { sql.Error, Error } {
+    if me == name { fail Error.Yourself }
+    if sql"SELECT count(*) FROM users WHERE name = $name".scalar<i64>()? == 0 { fail Error.NoAccount }
+    let (low, high) = pair(me, name)
+    match find(me, name)? {
+        .None => {
+            let _ = sql"INSERT INTO friendships(low, high, asked_by, accepted) VALUES($low, $high, $me, 0)".exec()?
+        },
+        .Some(f) => {
+            if f.asked_by == name {
+                let _ = sql"UPDATE friendships SET accepted = 1 WHERE low = $low AND high = $high".exec()?
+            }
+        },
+    }
+}
+
+/// Ends a friendship, or takes back or declines a request. Their messages are kept.
+pub fn remove(me: str, name: str) needs { sql.Db } fails { sql.Error } {
+    let (low, high) = pair(me, name)
+    let _ = sql"DELETE FROM friendships WHERE low = $low AND high = $high".exec()?
+}
+
+priv fn last_read(user: str, room: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT coalesce(max(message_id), 0) FROM last_read WHERE user = $user AND room = $room".scalar<i64>()?
+}
+
+/// Records that `user` has read `room` up to message `id`. False when that was already known.
+pub fn mark_read(user: str, room: str, id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let newest = sql"SELECT coalesce(max(id), 0) FROM messages WHERE room = $room AND id <= $id".scalar<i64>()?
+    if newest <= last_read(user, room)? { return false }
+    let _ = sql"INSERT OR REPLACE INTO last_read(user, room, message_id) VALUES($user, $room, $newest)".exec()?
+    true
+}
+
+/// Friends and open requests of `me`, by name.
+pub fn list(me: str) -> Vec<Friend> needs { sql.Db } fails { sql.Error } {
+    let links = sql"SELECT CASE WHEN low = $me THEN high ELSE low END AS name, CASE WHEN accepted = 1 THEN 'friend' WHEN asked_by = $me THEN 'sent' ELSE 'received' END AS state FROM friendships WHERE low = $me OR high = $me ORDER BY 1".query_as<Link>()?
+    let friends: Vec<Friend> = []
+    for link in links {
+        let unread: i64 = 0
+        let seen: i64 = 0
+        if link.state == "friend" {
+            let room = room_of(me, link.name)
+            let mine = last_read(me, room)?
+            unread = sql"SELECT count(*) FROM messages WHERE room = $room AND id > $mine AND author <> $me".scalar<i64>()?
+            seen = last_read(link.name, room)?
+        }
+        friends.push(Friend { name: link.name.clone(), state: link.state.clone(), unread, seen })
+    }
+    friends
+}

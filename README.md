@@ -1,6 +1,6 @@
 # Bloodline
 
-A live web chat with rooms and accounts, written in [Blood](https://github.com/anomalyco/blood). History is stored in SQLite through `bsqlite`, the SQLite implementation written in Blood.
+A live web chat with rooms, friends and accounts, written in [Blood](https://github.com/anomalyco/blood). History is stored in SQLite through `bsqlite`, the SQLite implementation written in Blood.
 
 The server uses only Blood's own packages. The page is plain HTML, CSS and JavaScript compiled into the program, with no frameworks or downloads.
 
@@ -30,7 +30,8 @@ Use `127.0.0.1` rather than `localhost`. Browsers send `localhost` the cookies o
 | `main.blood` | Settings and server start |
 | `web.blood` | HTTP routes and live events (SSE) |
 | `auth.blood` | Accounts, passwords and sessions |
-| `store.blood` | Tables and queries |
+| `store.blood` | Tables, rooms and messages |
+| `friends.blood` | Friend requests and private conversations |
 | `assets.blood` | The page's HTML, CSS and JavaScript |
 | `web_tests.blood` | Tests |
 
@@ -53,6 +54,12 @@ If someone forgets their password, run this on the server, with the same `BLOODL
 
 It prints a new random password and ends the account's sessions. If the server is running, pages that are already open keep getting messages until they reconnect; restart the server to cut them off.
 
+## Friends
+
+- Add someone by username. Once they accept, you can talk in private.
+- Private messages show when your friend has seen them, and unread ones are counted beside their name.
+- Removing a friend closes the conversation for both. The messages stay in the database and come back if you become friends again.
+
 ## Releases
 
 [Release Please](https://github.com/googleapis/release-please) keeps a release pull request open with the next version and changelog. Merging it tags the version and publishes a GitHub release.
@@ -63,7 +70,9 @@ On GitHub, first turn on **Settings > Actions > General > Allow GitHub Actions t
 
 ## Limits
 
-- Anyone who can reach the server can create an account and read every room.
+- Anyone who can reach the server can create an account and read every room, but not private conversations.
+- Private messages aren't encrypted: whoever has the database file can read them.
+- People can't be blocked, so someone you declined can ask again.
 - Accounts have no email address, so only someone with access to the server can reset a forgotten password.
 - Don't put the server on the internet: it has no HTTPS, and Blood's cryptography is unaudited.
 
