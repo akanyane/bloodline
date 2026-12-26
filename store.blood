@@ -95,3 +95,10 @@ pub fn latest(room: str) -> Vec<Message> needs { sql.Db } fails { sql.Error } {
 pub fn after(room: str, id: i64) -> Vec<Message> needs { sql.Db } fails { sql.Error } {
     sql"SELECT id, room, author, body, sent_at FROM messages WHERE room = $room AND id > $id ORDER BY id LIMIT $PAGE_SIZE".query_as<Message>()?
 }
+
+/// The page of `room` just before message `id`, oldest message first.
+pub fn before(room: str, id: i64) -> Vec<Message> needs { sql.Db } fails { sql.Error } {
+    let page = sql"SELECT id, room, author, body, sent_at FROM messages WHERE room = $room AND id < $id ORDER BY id DESC LIMIT $PAGE_SIZE".query_as<Message>()?
+    page.reverse()
+    page
+}

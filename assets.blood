@@ -85,6 +85,7 @@ pub const PAGE: str = r##"<!doctype html>
       <span id="status" role="status" data-state="wait">Connecting</span>
     </header>
     <div class="scroll" id="scroll" tabindex="0" aria-label="Messages">
+      <button id="older" type="button" class="link" hidden>Load older messages</button>
       <ol id="messages" role="log"></ol>
       <div id="empty" hidden>
         <h2>Nothing here yet</h2>
@@ -220,7 +221,8 @@ header h1 { flex: 1; min-width: 0; font: 600 1.375rem/1.3 var(--display); overfl
 #status { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .875rem; }
 #status::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: #c98a1b; }
 #status[data-state="live"]::before { background: #2f9e62; }
-.scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
+#older { display: block; margin: 1rem auto 0; }
 .scroll:focus-visible { outline-offset: -2px; }
 #messages, #composer, .dock .error { width: 100%; max-width: 50rem; margin-inline: auto; }
 #messages { list-style: none; margin-block: 0; padding: 1.25rem 1.5rem; }
@@ -233,11 +235,14 @@ header h1 { flex: 1; min-width: 0; font: 600 1.375rem/1.3 var(--display); overfl
 #messages li .avatar { position: absolute; left: 0; top: 1rem; box-shadow: 0 0 0 4px var(--bg); }
 #messages li.next::after { content: ""; position: absolute; left: calc(1.125rem - 4px); top: .7rem; width: 8px; height: 8px; border-radius: 50%; background: var(--thread); box-shadow: 0 0 0 3px var(--bg); }
 #messages li.day { padding: 1.25rem 0 .25rem 3.5rem; color: var(--muted); font-size: .875rem; font-weight: 600; }
-#messages .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; }
-#messages .meta strong { overflow-wrap: anywhere; }
-#messages .mine .meta strong { color: var(--accent); }
-time { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
-#messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#messages .author { display: block; overflow-wrap: anywhere; }
+#messages .mine .author { color: var(--accent); }
+#messages .line { display: flex; align-items: baseline; gap: 1rem; }
+#messages p { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.stamp { flex: none; display: flex; gap: .4rem; padding: .1rem .3rem; margin-right: -.3rem; border-radius: .35rem; color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.stamp:hover { background: var(--hover); color: var(--text); }
+.sent::before { content: "\2713"; margin-right: .2rem; }
+.details { color: var(--muted); font-size: .8125rem; }
 #messages li.new { animation: arrive .25s ease-out; }
 @keyframes arrive { from { opacity: 0; transform: translateY(.5rem); } }
 #empty { padding: 18vh 1.5rem 0; text-align: center; color: var(--muted); }
@@ -266,6 +271,9 @@ time { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-n
   #menu { display: grid; margin-left: -.5rem; }
   header { padding: .6rem 1rem; }
   #messages { padding: .75rem 1rem; }
+  #messages .line { gap: .5rem; }
+  .sent { font-size: 0; }
+  .sent::before { margin: 0; font-size: .8125rem; }
   .dock { padding: .5rem .75rem .75rem; }
 }
 @media (prefers-reduced-motion: reduce) { #messages li.new { animation: none; } }
@@ -276,11 +284,14 @@ const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 100;
 const GROUP_MS = 5 * 60 * 1000;
 const timeFormat = new Intl.DateTimeFormat('en', { timeStyle: 'short' });
+const detailFormat = new Intl.DateTimeFormat('en', { dateStyle: 'full', timeStyle: 'medium' });
 const dayFormat = new Intl.DateTimeFormat('en', { dateStyle: 'full' });
 let me = '';
 let room = '';
 let lastId = 0;
+let firstMessage = null;
 let lastMessage = null;
+let loadingOlder = false;
 let stream = null;
 // Changes with each room, so late answers for the previous one are ignored.
 let visit = 0;
@@ -331,7 +342,11 @@ async function getJson(url) {
 
 function clearMessages() {
   lastId = 0;
+  firstMessage = null;
   lastMessage = null;
+  loadingOlder = false;
+  $('older').hidden = true;
+  $('older').textContent = 'Load older messages';
   $('messages').replaceChildren();
   $('empty').hidden = true;
   $('jump').hidden = true;
@@ -354,38 +369,88 @@ function dayName(date) {
   return date.toDateString() === day.toDateString() ? 'Yesterday' : dayFormat.format(date);
 }
 
-function add(message, live) {
-  if (message.id <= lastId) return;
-  const follow = atEnd();
-  const mine = message.author === me;
+// The time beside a message. Pressing it shows the full date below the message.
+// Messages only appear once the server has saved them, so your own are marked as sent.
+function stamp(message, sent, item) {
+  const button = make('button', 'stamp');
+  const time = make('time', '', timeFormat.format(sent));
+  time.dateTime = sent.toISOString();
+  button.type = 'button';
+  button.title = detailFormat.format(sent);
+  button.setAttribute('aria-expanded', 'false');
+  button.append(time);
+  if (message.author === me) button.append(make('span', 'sent', 'Sent'));
+  button.addEventListener('click', () => {
+    const open = item.querySelector('.details');
+    const follow = atEnd();
+    if (open) open.remove(); else item.append(make('div', 'details', 'Sent by ' + message.author + ' on ' + detailFormat.format(sent)));
+    button.setAttribute('aria-expanded', String(!open));
+    if (follow) scrollToEnd();
+  });
+  return button;
+}
+
+// The list items for `message`, given the one shown just above it.
+function render(message, before, live) {
   const sent = new Date(message.sent_at);
-  const before = lastMessage;
   const newDay = !before || new Date(before.sent_at).toDateString() !== sent.toDateString();
   const grouped = !newDay && before.author === message.author && message.sent_at - before.sent_at < GROUP_MS;
-  lastId = message.id;
-  lastMessage = message;
-  $('empty').hidden = true;
-
-  if (newDay) $('messages').append(make('li', 'day', dayName(sent)));
   const item = make('li', grouped ? 'next' : 'first');
-  item.classList.toggle('mine', mine);
+  item.classList.toggle('mine', message.author === me);
   item.classList.toggle('new', live);
   if (!grouped) {
     const avatar = make('span');
     paintAvatar(avatar, message.author);
     avatar.setAttribute('aria-hidden', 'true');
-    const time = make('time', '', timeFormat.format(sent));
-    time.dateTime = sent.toISOString();
-    const meta = make('div', 'meta');
-    meta.append(make('strong', '', message.author), time);
-    item.append(avatar, meta);
+    item.append(avatar, make('strong', 'author', message.author));
   }
-  const body = make('p', '', message.body);
-  body.title = timeFormat.format(sent);
-  item.append(body);
-  $('messages').append(item);
+  const line = make('div', 'line');
+  line.append(make('p', '', message.body), stamp(message, sent, item));
+  item.append(line);
+  return newDay ? [make('li', 'day', dayName(sent)), item] : [item];
+}
 
-  if (follow || mine || !live) scrollToEnd(); else $('jump').hidden = false;
+function add(message, live) {
+  if (message.id <= lastId) return;
+  const follow = atEnd();
+  $('messages').append(...render(message, lastMessage, live));
+  lastId = message.id;
+  lastMessage = message;
+  firstMessage ??= message;
+  $('empty').hidden = true;
+  if (follow || message.author === me || !live) scrollToEnd(); else $('jump').hidden = false;
+}
+
+// Adds the page above the first message, keeping what's on screen in place.
+async function loadOlder() {
+  if (loadingOlder || $('older').hidden) return;
+  const id = visit;
+  loadingOlder = true;
+  $('older').textContent = 'Loading…';
+  try {
+    const page = await getJson('/api/rooms/' + room + '/messages?before=' + firstMessage.id);
+    if (id !== visit) return;
+    const box = $('scroll');
+    const fromEnd = box.scrollHeight - box.scrollTop;
+    if (page.length) {
+      // The old first message may now belong to the day and author above it.
+      const list = $('messages');
+      list.firstChild.remove();
+      list.firstChild.remove();
+      const shown = [...page, firstMessage];
+      list.prepend(...shown.flatMap((m, i) => render(m, shown[i - 1], false)));
+      firstMessage = page[0];
+    }
+    $('older').hidden = page.length < PAGE_SIZE;
+    box.scrollTop = box.scrollHeight - fromEnd;
+  } catch {
+    // The button stays, and scrolling tries again too.
+  } finally {
+    if (id === visit) {
+      loadingOlder = false;
+      $('older').textContent = 'Load older messages';
+    }
+  }
 }
 
 async function loadRooms() {
@@ -407,6 +472,7 @@ async function catchUp(id, held) {
     const first = lastId === 0;
     const page = await getJson(first ? base : base + '?after=' + lastId);
     if (id !== visit) return;
+    if (first && page.length === PAGE_SIZE) $('older').hidden = false;
     page.forEach((m) => add(m, !first));
     if (first || page.length < PAGE_SIZE) break;
   }
@@ -639,7 +705,11 @@ $('body').addEventListener('keydown', (event) => {
 });
 
 $('jump').addEventListener('click', scrollToEnd);
-$('scroll').addEventListener('scroll', () => { if (atEnd()) $('jump').hidden = true; });
+$('older').addEventListener('click', loadOlder);
+$('scroll').addEventListener('scroll', () => {
+  if (atEnd()) $('jump').hidden = true;
+  if ($('scroll').scrollTop < 400) loadOlder();
+});
 window.addEventListener('hashchange', () => { if (me) enter(); });
 
 async function start() {
