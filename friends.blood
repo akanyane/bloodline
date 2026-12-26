@@ -20,6 +20,8 @@ pub struct Friend {
     pub unread: i64,
     /// The last message they have read, or 0.
     pub seen: i64,
+    /// Whether a friend has the chat open. Always false for requests and blocked people.
+    pub online: bool,
 }
 
 @derive(sql.Row)
@@ -111,9 +113,21 @@ pub fn mark_read(user: str, room: str, id: i64) -> bool needs { sql.Db } fails {
     true
 }
 
+priv fn links_of(me: str) -> Vec<Link> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT CASE WHEN low = $me THEN high ELSE low END AS name, CASE WHEN accepted = 1 THEN 'friend' WHEN asked_by = $me THEN 'sent' ELSE 'received' END AS state FROM friendships WHERE low = $me OR high = $me ORDER BY 1".query_as<Link>()?
+}
+
+/// The accepted friends of `me`.
+pub fn names(me: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let names: Vec<str> = []
+    for link in links_of(me)? { if link.state == "friend" { names.push(link.name.clone()) } }
+    names
+}
+
 /// Friends, open requests and people blocked by `me`, by name within each kind.
-pub fn list(me: str) -> Vec<Friend> needs { sql.Db } fails { sql.Error } {
-    let links = sql"SELECT CASE WHEN low = $me THEN high ELSE low END AS name, CASE WHEN accepted = 1 THEN 'friend' WHEN asked_by = $me THEN 'sent' ELSE 'received' END AS state FROM friendships WHERE low = $me OR high = $me ORDER BY 1".query_as<Link>()?
+/// `online` names everyone who has the chat open.
+pub fn list(me: str, online: Vec<str>) -> Vec<Friend> needs { sql.Db } fails { sql.Error } {
+    let links = links_of(me)?
     let friends: Vec<Friend> = []
     for link in links {
         let unread: i64 = 0
@@ -124,9 +138,9 @@ pub fn list(me: str) -> Vec<Friend> needs { sql.Db } fails { sql.Error } {
             unread = sql"SELECT count(*) FROM messages WHERE room = $room AND id > $mine AND author <> $me".scalar<i64>()?
             seen = last_read(link.name, room)?
         }
-        friends.push(Friend { name: link.name.clone(), state: link.state.clone(), unread, seen })
+        friends.push(Friend { name: link.name.clone(), state: link.state.clone(), unread, seen, online: link.state == "friend" && online.contains(link.name) })
     }
     let blocked = sql"SELECT blocked AS name, 'blocked' AS state FROM blocks WHERE user = $me ORDER BY blocked".query_as<Link>()?
-    for link in blocked { friends.push(Friend { name: link.name.clone(), state: link.state.clone(), unread: 0, seen: 0 }) }
+    for link in blocked { friends.push(Friend { name: link.name.clone(), state: link.state.clone(), unread: 0, seen: 0, online: false }) }
     friends
 }

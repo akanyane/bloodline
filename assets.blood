@@ -93,6 +93,7 @@ pub const PAGE: str = r##"<!doctype html>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
       <h1 id="title"></h1>
+      <span id="presence"></span>
       <button id="unfriend" type="button" class="icon" aria-label="Remove friend" title="Remove friend" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-4 3-6 7-6s7 2 7 6M16 11h6"/></svg>
       </button>
@@ -112,6 +113,7 @@ pub const PAGE: str = r##"<!doctype html>
     <div class="dock">
       <button id="jump" type="button" hidden>New messages</button>
       <p id="error" class="error" role="alert" hidden></p>
+      <p id="typing" aria-live="polite"></p>
       <form id="composer">
         <textarea id="body" rows="1" maxlength="1000" aria-label="Message" required></textarea>
         <button class="icon send" aria-label="Send" title="Send">
@@ -243,13 +245,17 @@ dialog .error, #password-done { margin-top: 1rem; }
 
 /* Avatars */
 .avatar { flex: none; width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; background: oklch(.48 .1 var(--hue, 15)); }
+.online { position: relative; }
+.online::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: .7rem; height: .7rem; border: 2px solid var(--surface); border-radius: 50%; background: #2f9e62; }
+a[aria-current] .online::after { border-color: var(--button); background: #5fdc98; }
 .hue-0 { --hue: 15; } .hue-1 { --hue: 45; } .hue-2 { --hue: 265; } .hue-3 { --hue: 160; }
 .hue-4 { --hue: 195; } .hue-5 { --hue: 240; } .hue-6 { --hue: 290; } .hue-7 { --hue: 335; }
 
 /* Conversation */
 main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: .75rem; min-height: 3.75rem; padding: .5rem 1.5rem; border-bottom: 1px solid var(--line); }
-header h1 { flex: 1; min-width: 0; font: 600 1.375rem/1.3 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#presence { flex: 1; color: var(--muted); font-size: .875rem; }
+header h1 { min-width: 0; font: 600 1.375rem/1.3 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #menu { display: none; position: relative; }
 #menu[data-alert]::after { content: ""; position: absolute; top: .45rem; right: .4rem; width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); }
 #status { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .875rem; }
@@ -286,6 +292,7 @@ header h1 { flex: 1; min-width: 0; font: 600 1.375rem/1.3 var(--display); overfl
 
 /* Composer */
 .dock { position: relative; padding: .5rem 1.5rem 1.25rem; }
+#typing { position: absolute; left: 0; right: 0; bottom: 0; max-width: 50rem; margin-inline: auto; padding-inline: 1.25rem; color: var(--muted); font-size: .8125rem; line-height: 1.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock .error { padding: 0 .25rem .5rem; }
 #composer { display: flex; align-items: flex-end; gap: .25rem; padding: .35rem; border: 1px solid var(--field-line); border-radius: 1.25rem; background: var(--raised); }
 #composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -310,7 +317,7 @@ header h1 { flex: 1; min-width: 0; font: 600 1.375rem/1.3 var(--display); overfl
   #messages .line { gap: .5rem; }
   .sent { font-size: 0; }
   .sent::before { margin: 0; font-size: .8125rem; }
-  .dock { padding: .5rem .75rem .75rem; }
+  .dock { padding: .5rem .75rem 1.25rem; }
 }
 @media (prefers-reduced-motion: reduce) { #messages li.new { animation: none; } }
 "##
@@ -330,6 +337,9 @@ let lastMessage = null;
 let loadingOlder = false;
 let friends = [];
 let friendsAsked = 0;
+let presenceTimer = 0;
+let typingTimer = 0;
+let typingSent = 0;
 let stream = null;
 // Changes with each room, so late answers for the previous one are ignored.
 let visit = 0;
@@ -396,6 +406,8 @@ function clearMessages() {
   loadingOlder = false;
   $('older').hidden = true;
   $('older').textContent = 'Load older messages';
+  showTyping('');
+  typingSent = 0;
   $('messages').replaceChildren();
   $('empty').hidden = true;
   $('jump').hidden = true;
@@ -535,6 +547,11 @@ function friendItem(friend) {
     const link = make('a');
     link.href = '#@' + friend.name;
     link.append(avatar, who);
+    if (friend.online) {
+      avatar.classList.add('online');
+      link.title = 'Online';
+      link.setAttribute('aria-description', 'Online');
+    }
     const open = room === '@' + friend.name;
     if (open) link.setAttribute('aria-current', 'page');
     if (friend.unread && !(open && !document.hidden)) {
@@ -571,6 +588,25 @@ async function loadFriends() {
   $('friends').replaceChildren(...list.map(friendItem));
   $('menu').toggleAttribute('data-alert', list.some((f) => f.state === 'received' || (f.unread && room !== '@' + f.name)));
   showSeen();
+  showPresence();
+}
+
+function showPresence() {
+  const friend = isPrivate() && friends.find((f) => '@' + f.name === room);
+  $('presence').textContent = !friend ? '' : friend.online ? 'Online' : 'Offline';
+}
+
+// Changing rooms reopens the stream, so a friend can look offline for a moment. Waiting hides that.
+function presenceChanged() {
+  clearTimeout(presenceTimer);
+  presenceTimer = setTimeout(() => { if (me) loadFriends().catch(() => {}); }, 1000);
+}
+
+// Shows that `name` is typing for a few seconds; an empty name clears it.
+function showTyping(name) {
+  clearTimeout(typingTimer);
+  $('typing').textContent = name && name + ' is typing…';
+  if (name) typingTimer = setTimeout(showTyping, 5000, '');
 }
 
 // Marks your messages that the friend in this conversation has read.
@@ -664,6 +700,7 @@ function enter() {
   $('body').placeholder = 'Message ' + name;
   document.title = name + ' · Bloodline';
   $('empty-text').textContent = isPrivate() ? 'Only you and ' + name + ' are in this conversation.' : 'Say something and start this room’s line.';
+  showPresence();
   $('unfriend').hidden = !isPrivate();
   $('block').hidden = !isPrivate();
   setStatus('wait', 'Connecting');
@@ -693,9 +730,15 @@ function enter() {
   source.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
     if (!ready) { held.push(message); return; }
+    if (message.author !== me) showTyping('');
     add(message, true);
     markRead();
   });
+  source.addEventListener('typing', (event) => {
+    const name = JSON.parse(event.data).name;
+    if (name !== me) showTyping(name);
+  });
+  source.addEventListener('presence', presenceChanged);
   source.addEventListener('friends', () => loadFriends().catch(() => {}));
   source.addEventListener('unfriended', () => loadFriends().then(leaveIfNotFriends).catch(() => {}));
   // This session ended elsewhere: asking who is logged in shows the login.
@@ -890,6 +933,7 @@ $('composer').addEventListener('submit', async (event) => {
     if (res.status === 401) { showLogin(); return; }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     if ($('body').value === text) $('body').value = '';
+    typingSent = 0;
     showText('error', '');
   } catch {
     showText('error', 'Couldn’t send your message. Try again.');
@@ -897,6 +941,12 @@ $('composer').addEventListener('submit', async (event) => {
     button.disabled = false;
     if (me) $('body').focus();
   }
+});
+
+$('body').addEventListener('input', () => {
+  if (!isPrivate() || !$('body').value.trim() || Date.now() - typingSent < 3000) return;
+  typingSent = Date.now();
+  post('/api/rooms/' + room + '/typing', {}).catch(() => {});
 });
 
 $('body').addEventListener('keydown', (event) => {

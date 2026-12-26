@@ -58,6 +58,7 @@ It prints a new random password and ends the account's sessions. If the server i
 
 - Add someone by username. Once they accept, you can talk in private.
 - Private messages show when your friend has seen them, and unread ones are counted beside their name.
+- Friends see when you have the chat open, and when you're typing to them. Neither is stored.
 - Removing a friend closes the conversation for both. The messages stay in the database and come back if you become friends again.
 - Blocking someone also removes them as a friend and refuses their requests until you unblock them. They aren't told, but they'll see that they can't add you.
 
