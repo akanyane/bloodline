@@ -15,6 +15,10 @@ const LOGOUT: u32 = 10
 const ME: u32 = 11
 const ICON: u32 = 12
 const CHANGE_PASSWORD: u32 = 13
+const FRIENDS: u32 = 14
+const ADD_FRIEND: u32 = 15
+const REMOVE_FRIEND: u32 = 16
+const MARK_READ: u32 = 17
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -34,7 +38,13 @@ pub struct Credentials {
     pub password: str,
 }
 
-/// Who is logged in.
+/// How far a browser has read a private conversation.
+@derive(Copy, std.Json)
+pub struct ReadMark {
+    pub id: i64,
+}
+
+/// Who is logged in, or who to add as a friend.
 @derive(std.Json, Eq, Show)
 pub struct Me {
     pub name: str,
@@ -57,11 +67,12 @@ priv struct Listener {
     conn: http.ConnId,
     user: str,
     session: str,
+    room: str,
 }
 
-/// Stops the streams `ended` picks, so a session that ended gets no more messages. The browser is
-/// told, and then shows the login.
-priv fn cut_streams(listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>, ended: Listener -> bool) needs { http.SseHub } {
+/// Stops the streams `ended` picks, so they get no more messages. The browser is told why with
+/// `event`: `logout` or `unfriended`.
+priv fn cut_streams(listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>, event: str, ended: Listener -> bool) needs { http.SseHub } {
     let conns = std.sync.Shared.with_mutex(listeners, { mut open =>
         let cut: Vec<http.ConnId> = []
         for l in open { if ended(l) { cut.push(l.conn) } }
@@ -70,7 +81,7 @@ priv fn cut_streams(listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>, e
     })
     for conn in conns {
         http.SseHub.unsubscribe_all(conn)
-        let _ = http.SseHub.push_to(conn, http.SseFrame { event: "logout", data: "{}" })
+        let _ = http.SseHub.push_to(conn, http.SseFrame { event: event.clone(), data: "{}" })
     }
 }
 
@@ -164,7 +175,7 @@ priv fn change_password(req: http.Request, name: str, token: str, cost: bloodlin
     try {
         bloodline.auth.change_password(name, token, given, cost, now_ms())?
         let kept = bloodline.auth.token_hash(token)
-        cut_streams(listeners, { l => l.user == name && l.session != kept })
+        cut_streams(listeners, "logout", { l => l.user == name && l.session != kept })
         http.Response.no_content()
     } catch {
         bloodline.auth.Error.BadPassword => http.Response.error_json(422, "bad_password", "passwords need 8 to 256 bytes"),
@@ -180,10 +191,67 @@ priv fn leave(token: Option<str>, listeners: std.sync.Shared<std.sync.Mutex<Vec<
         if token is .Some(t) {
             bloodline.auth.logout(t)?
             let session = bloodline.auth.token_hash(t)
-            cut_streams(listeners, { l => l.session == session })
+            cut_streams(listeners, "logout", { l => l.session == session })
         }
         with_session(http.Response.no_content(), "", 0)
     } catch { e => database_error(e) }
+}
+
+/// The topic every stream of one account listens to. Rooms can't have a `~`.
+priv fn user_topic(name: str) -> str { "~$name" }
+
+/// Tells every open page of `name` to load its friends again.
+priv fn refresh_friends(name: str) needs { http.SseHub } {
+    let _ = http.SseHub.publish(user_topic(name), http.SseFrame { event: "friends", data: "{}" })
+}
+
+priv fn list_friends(me: str) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    try { http.Response.json(200, bloodline.friends.list(me)?) } catch { e => database_error(e) }
+}
+
+priv fn add_friend(req: http.Request, me: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let given = try { req.json<Me>()? } catch { http.Answered { .. } => return refuse(422, "expected name") }
+    try {
+        bloodline.friends.ask(me, given.name)?
+        refresh_friends(me)
+        refresh_friends(given.name)
+        http.Response.no_content()
+    } catch {
+        bloodline.friends.Error.Yourself => http.Response.error_json(422, "yourself", "that's your own name"),
+        bloodline.friends.Error.NoAccount => http.Response.error_json(404, "no_account", "no account has that name"),
+        e => database_error(e),
+    }
+}
+
+priv fn remove_friend(me: str, name: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    try {
+        bloodline.friends.remove(me, name)?
+        refresh_friends(me)
+        refresh_friends(name)
+        let room = bloodline.friends.room_of(me, name)
+        cut_streams(listeners, "unfriended", { l => l.room == room })
+        http.Response.no_content()
+    } catch { e => database_error(e) }
+}
+
+priv fn mark_read(req: http.Request, me: str, friend: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let mark = try { req.json<ReadMark>()? } catch { http.Answered { .. } => return refuse(422, "expected id") }
+    try {
+        if bloodline.friends.mark_read(me, bloodline.friends.room_of(me, friend), mark.id)? {
+            refresh_friends(me)
+            refresh_friends(friend)
+        }
+        http.Response.no_content()
+    } catch { e => database_error(e) }
+}
+
+/// Sending also reads the conversation up to that message.
+priv fn post_private(req: http.Request, me: str, friend: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
+    let room = bloodline.friends.room_of(me, friend)
+    let answer = post_message(req, room, me)
+    try { let _ = bloodline.friends.mark_read(me, room, std.i64.MAX)? } catch { e => return database_error(e) }
+    refresh_friends(friend)
+    answer
 }
 
 priv fn asset(media: str, text: str) -> http.Outcome {
@@ -203,9 +271,13 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Post, "/api/logout", LOGOUT)?
         b.add(.Post, "/api/password", CHANGE_PASSWORD)?
         b.add(.Get, "/api/me", ME)?
+        b.add(.Get, "/api/friends", FRIENDS)?
+        b.add(.Post, "/api/friends", ADD_FRIEND)?
+        b.add(.Delete, "/api/friends/{name}", REMOVE_FRIEND)?
         b.add(.Get, "/api/rooms", ROOMS)?
         b.add(.Get, "/api/rooms/{room}/messages", HISTORY)?
         b.add(.Post, "/api/rooms/{room}/messages", POST_MESSAGE)?
+        b.add(.Post, "/api/rooms/{room}/read", MARK_READ)?
         b.add_stream(.Get, "/api/rooms/{room}/events", EVENTS)?
     }
 
@@ -226,12 +298,28 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == CHANGE_PASSWORD { return .Reply(change_password(req, name, token ?? "", cost, listeners)) }
         if meta.route_id == ME { return .Reply(http.Response.json(200, Me { name })) }
         if meta.route_id == ROOMS { return .Reply(list_rooms()) }
-        let room = req.param(0) ?? ""
-        if !is_room_name(room) { return .Reply(refuse(400, "room names use a-z, 0-9 and hyphens")) }
+        if meta.route_id == FRIENDS { return .Reply(list_friends(name)) }
+        if meta.route_id == ADD_FRIEND { return .Reply(add_friend(req, name)) }
+        let target = req.param(0) ?? ""
+        if meta.route_id == REMOVE_FRIEND { return .Reply(remove_friend(name, target, listeners)) }
+        // `@name` is the private conversation with that friend.
+        let is_private = target.starts_with("@")
+        let friend = if is_private { target[1..target.len()].clone() } else { "" }
+        if is_private {
+            let allowed = try { bloodline.friends.are_friends(name, friend)? } catch { e => return .Reply(database_error(e)) }
+            if !allowed { return .Reply(http.Response.error_json(403, "not_friends", "you aren't friends")) }
+        } else if !is_room_name(target) {
+            return .Reply(refuse(400, "room names use a-z, 0-9 and hyphens"))
+        }
+        if meta.route_id == MARK_READ {
+            return .Reply(if is_private { mark_read(req, name, friend) } else { http.Response.status_json(404) })
+        }
+        if meta.route_id == POST_MESSAGE && is_private { return .Reply(post_private(req, name, friend)) }
+        let room = if is_private { bloodline.friends.room_of(name, friend) } else { target.clone() }
         if meta.route_id == HISTORY { return .Reply(history(req, room)) }
         if meta.route_id == POST_MESSAGE { return .Reply(post_message(req, room, name)) }
-        if !http.SseHub.subscribe(meta.conn_id, room) { return .Reply(http.Response.status_json(503)) }
-        let listener = Listener { conn: meta.conn_id, user: name, session: bloodline.auth.token_hash(token ?? "") }
+        if !http.SseHub.subscribe(meta.conn_id, room) || !http.SseHub.subscribe(meta.conn_id, user_topic(name)) { return .Reply(http.Response.status_json(503)) }
+        let listener = Listener { conn: meta.conn_id, user: name, session: bloodline.auth.token_hash(token ?? ""), room }
         std.sync.Shared.with_mutex(listeners, { mut open => open.push(move listener) })
         .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: HEARTBEAT_MS } }
     }

@@ -70,12 +70,33 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
                 DELETE FROM rooms WHERE name = 'geral';
                 """,
         },
+        sql.Migration {
+            version: 4,
+            name: "create_friends",
+            up: """
+                CREATE TABLE friendships(
+                    low TEXT NOT NULL REFERENCES users(name),
+                    high TEXT NOT NULL REFERENCES users(name),
+                    asked_by TEXT NOT NULL,
+                    accepted INTEGER NOT NULL,
+                    PRIMARY KEY(low, high)
+                );
+                CREATE INDEX friendships_by_high ON friendships(high);
+                CREATE TABLE last_read(
+                    user TEXT NOT NULL REFERENCES users(name),
+                    room TEXT NOT NULL,
+                    message_id INTEGER NOT NULL,
+                    PRIMARY KEY(user, room)
+                );
+                """,
+        },
     ]
     let _ = sql.migrate(migrations)?
 }
 
+/// The rooms open to everyone. Private conversations start with `@` and stay out.
 pub fn rooms() -> Vec<Room> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT r.name AS name, count(m.id) AS messages FROM rooms r LEFT JOIN messages m ON m.room = r.name GROUP BY r.name ORDER BY r.name".query_as<Room>()?
+    sql"SELECT r.name AS name, count(m.id) AS messages FROM rooms r LEFT JOIN messages m ON m.room = r.name WHERE r.name NOT LIKE '@%' GROUP BY r.name ORDER BY r.name".query_as<Room>()?
 }
 
 /// Saves a message, creating its room on first use.

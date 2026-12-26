@@ -158,12 +158,12 @@ test "only the picked streams are cut, and they are told" {
         let kept = http.ConnId { slot: 1, gen: 1 }
         let ended = http.ConnId { slot: 2, gen: 1 }
         let listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>> = std.sync.Shared.new_mutex<Vec<Listener>>([
-            Listener { conn: kept, user: "ana", session: "a" },
-            Listener { conn: ended, user: "ana", session: "b" },
+            Listener { conn: kept, user: "ana", session: "a", room: "general" },
+            Listener { conn: ended, user: "ana", session: "b", room: "general" },
         ])
         assert http.SseHub.subscribe(kept, "general")
         assert http.SseHub.subscribe(ended, "general")
-        cut_streams(listeners, { l => l.session == "b" })
+        cut_streams(listeners, "logout", { l => l.session == "b" })
         assert http.SseHub.publish("general", http.SseFrame.data("hi")) == 1
         let sent = http.SseHub.drain_pending()
         assert sent.len() == 2
@@ -183,6 +183,68 @@ test "a reset gives a new password and ends every session" {
         assert login_error(PASSWORD, 1)? == .Some(.WrongLogin)
         assert login_error(password, 1)? == .None
         assert bloodline.auth.reset_password("nobody", COST)? == .None
+    }
+}
+
+priv fn friends_of(server: http.TestServer, cookie: str) -> Vec<bloodline.friends.Friend> needs { http.Exchange } fails { std.json.Bad, std.Malformed } {
+    std.json.decode<Vec<bloodline.friends.Friend>>(std.bytes.to_str(read(server, "/api/friends", cookie).body)?)?
+}
+
+test "friends talk in private, and nobody else gets in" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let caio = cookie_of(send(server, "/api/register", "", credentials("caio", PASSWORD)))
+        let hi = "{\"body\":\"hi\"}"
+
+        assert read(server, "/api/friends", "").status == 401
+        assert send(server, "/api/friends", ana, "{\"name\":\"ana\"}").status == 422
+        assert send(server, "/api/friends", ana, "{\"name\":\"nobody\"}").status == 404
+
+        // Asking twice doesn't accept your own request.
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+        assert friends_of(server, bia)?[0].state == "sent"
+        assert friends_of(server, ana)?[0].state == "received"
+        assert send(server, "/api/rooms/@ana/messages", bia, hi).status == 403
+
+        assert send(server, "/api/friends", ana, "{\"name\":\"bia\"}").status == 204
+        let made = send(server, "/api/rooms/@ana/messages", bia, hi)
+        assert made.status == 201
+        let saved = std.json.decode<bloodline.store.Message>(std.bytes.to_str(made.body)?)?
+        assert friends_of(server, ana)? == [bloodline.friends.Friend { name: "bia", state: "friend", unread: 1, seen: saved.id }]
+        assert friends_of(server, bia)? == [bloodline.friends.Friend { name: "ana", state: "friend", unread: 0, seen: 0 }]
+        assert std.bytes.to_str(read(server, "/api/rooms/@bia/messages", ana).body)?.contains("hi")
+        assert send(server, "/api/rooms/@bia/read", ana, "{\"id\":${saved.id}}").status == 204
+        assert friends_of(server, ana)?[0].unread == 0
+        assert friends_of(server, bia)?[0].seen == saved.id
+
+        for room in ["@ana", "@bia", "@ana:bia", "@caio", "@"] {
+            assert read(server, "/api/rooms/$room/messages", caio).status == 403
+            assert read(server, "/api/rooms/$room/events", caio).status == 403
+            assert send(server, "/api/rooms/$room/messages", caio, hi).status == 403
+        }
+        assert !std.bytes.to_str(read(server, "/api/rooms", caio).body)?.contains("@")
+    }
+}
+
+test "removing a friend closes the conversation for both" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        assert send(server, "/api/friends", ana, "{\"name\":\"bia\"}").status == 204
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+        assert read(server, "/api/rooms/@ana/messages", bia).status == 200
+
+        let removed = server.call(http.TestReq.new(.Delete, "/api/friends/bia").header("Cookie", ana))
+        assert removed.status == 204
+        assert friends_of(server, ana)?.is_empty()
+        assert read(server, "/api/rooms/@ana/messages", bia).status == 403
+        assert read(server, "/api/rooms/@bia/messages", ana).status == 403
     }
 }
 

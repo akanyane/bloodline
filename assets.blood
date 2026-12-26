@@ -57,14 +57,25 @@ pub const PAGE: str = r##"<!doctype html>
 <div id="chat" hidden>
   <aside id="sidebar" popover>
     <p class="wordmark">Bloodline</p>
-    <h2 id="rooms-title">Rooms</h2>
-    <nav id="rooms" aria-labelledby="rooms-title"></nav>
-    <form id="new-room">
-      <input id="room-name" maxlength="32" autocomplete="off" aria-label="Room to join or create" placeholder="Join or create a room" required>
-      <button class="icon" aria-label="Go to room">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
-    </form>
+    <div class="lists">
+      <h2 id="rooms-title">Rooms</h2>
+      <nav id="rooms" aria-labelledby="rooms-title"></nav>
+      <form id="new-room" class="quick">
+        <input id="room-name" maxlength="32" autocomplete="off" aria-label="Room to join or create" placeholder="Join or create a room" required>
+        <button class="icon" aria-label="Go to room">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </form>
+      <h2 id="friends-title">Friends</h2>
+      <ul id="friends" aria-labelledby="friends-title"></ul>
+      <form id="new-friend" class="quick">
+        <input id="friend-name" maxlength="24" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Username to add as a friend" placeholder="Add by username" required>
+        <button class="icon" aria-label="Send friend request">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </form>
+      <p id="friend-note" class="note" role="status" hidden></p>
+    </div>
     <div class="account">
       <span id="my-avatar" class="avatar" aria-hidden="true"></span>
       <strong id="me"></strong>
@@ -78,10 +89,13 @@ pub const PAGE: str = r##"<!doctype html>
   </aside>
   <main>
     <header>
-      <button id="menu" class="icon" popovertarget="sidebar" aria-label="Rooms and account">
+      <button id="menu" class="icon" popovertarget="sidebar" aria-label="Rooms, friends and account">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
       <h1 id="title"></h1>
+      <button id="unfriend" type="button" class="icon" aria-label="Remove friend" title="Remove friend" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-4 3-6 7-6s7 2 7 6M16 11h6"/></svg>
+      </button>
       <span id="status" role="status" data-state="wait">Connecting</span>
     </header>
     <div class="scroll" id="scroll" tabindex="0" aria-label="Messages">
@@ -89,7 +103,7 @@ pub const PAGE: str = r##"<!doctype html>
       <ol id="messages" role="log"></ol>
       <div id="empty" hidden>
         <h2>Nothing here yet</h2>
-        <p>Say something and start this room&rsquo;s line.</p>
+        <p id="empty-text"></p>
       </div>
     </div>
     <div class="dock">
@@ -196,15 +210,26 @@ dialog .error, #password-done { margin-top: 1rem; }
 }
 #sidebar .wordmark { padding: 0 .75rem; }
 #sidebar h2 { margin: 1.75rem .75rem .4rem; font-size: .875rem; font-weight: 600; color: var(--muted); }
-#rooms { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
-#rooms a { flex: none; padding: .45rem .75rem; border-radius: .6rem; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
-#rooms a::before { content: "#"; margin-right: .5rem; color: var(--muted); }
-#rooms a:hover { background: var(--hover); }
-#rooms a[aria-current] { background: var(--button); color: #fff; font-weight: 600; }
+.lists { flex: 1; min-height: 0; overflow-y: auto; }
+#friends { list-style: none; margin: 0; padding: 0; }
+#rooms a, #friends a { display: flex; align-items: center; gap: .5rem; margin-bottom: 2px; padding: .45rem .75rem; border-radius: .6rem; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+#rooms a::before { content: "#"; color: var(--muted); }
+#rooms a:hover, #friends a:hover { background: var(--hover); }
+#rooms a[aria-current], #friends a[aria-current] { background: var(--button); color: #fff; font-weight: 600; }
 #rooms a[aria-current]::before { color: #ffd0d7; }
-#rooms a:focus-visible { outline-offset: -2px; }
-#new-room { display: flex; gap: .25rem; padding: .75rem 0; }
-#new-room input { flex: 1; min-width: 0; font-size: .9375rem; }
+.lists :focus-visible { outline-offset: -2px; }
+#friends li { display: flex; align-items: center; }
+#friends a { flex: 1; min-width: 0; }
+#friends .avatar { width: 1.75rem; height: 1.75rem; font-size: .8125rem; }
+#friends .who { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+#friends .request { padding: .35rem 0 .35rem .75rem; gap: .5rem; }
+#friends .request small { display: block; color: var(--muted); font-size: .8125rem; }
+.small { padding: .3rem .7rem; border-radius: .5rem; background: var(--button); color: #fff; font-size: .875rem; font-weight: 600; }
+.small:hover { background: var(--button-hover); }
+.count { min-width: 1.4rem; padding: 0 .4rem; border-radius: 1rem; background: var(--button); color: #fff; font-size: .8125rem; font-weight: 600; text-align: center; }
+.quick { display: flex; gap: .25rem; padding: .5rem 2px 0; }
+.quick input { flex: 1; min-width: 0; font-size: .9375rem; }
+.note { padding: .4rem .75rem; color: var(--muted); font-size: .875rem; }
 .account { display: flex; align-items: center; gap: .65rem; padding: .75rem 0 0 .25rem; border-top: 1px solid var(--line); }
 .account strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -215,9 +240,10 @@ dialog .error, #password-done { margin-top: 1rem; }
 
 /* Conversation */
 main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-header { display: flex; align-items: center; gap: .75rem; padding: .9rem 1.5rem; border-bottom: 1px solid var(--line); }
+header { display: flex; align-items: center; gap: .75rem; min-height: 3.75rem; padding: .5rem 1.5rem; border-bottom: 1px solid var(--line); }
 header h1 { flex: 1; min-width: 0; font: 600 1.375rem/1.3 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#menu { display: none; }
+#menu { display: none; position: relative; }
+#menu[data-alert]::after { content: ""; position: absolute; top: .45rem; right: .4rem; width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); }
 #status { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .875rem; }
 #status::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: #c98a1b; }
 #status[data-state="live"]::before { background: #2f9e62; }
@@ -242,6 +268,8 @@ header h1 { flex: 1; min-width: 0; font: 600 1.375rem/1.3 var(--display); overfl
 .stamp { flex: none; display: flex; gap: .4rem; padding: .1rem .3rem; margin-right: -.3rem; border-radius: .35rem; color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
 .stamp:hover { background: var(--hover); color: var(--text); }
 .sent::before { content: "\2713"; margin-right: .2rem; }
+.seen::before { content: "\2713\2713"; }
+.seen { color: var(--accent); }
 .details { color: var(--muted); font-size: .8125rem; }
 #messages li.new { animation: arrive .25s ease-out; }
 @keyframes arrive { from { opacity: 0; transform: translateY(.5rem); } }
@@ -292,6 +320,8 @@ let lastId = 0;
 let firstMessage = null;
 let lastMessage = null;
 let loadingOlder = false;
+let friends = [];
+let friendsAsked = 0;
 let stream = null;
 // Changes with each room, so late answers for the previous one are ignored.
 let visit = 0;
@@ -340,6 +370,17 @@ async function getJson(url) {
 
 // Conversation
 
+// `room` is a room's name, or `@name` for the private conversation with a friend.
+function isPrivate() {
+  return room.startsWith('@');
+}
+
+function roomFromAddress() {
+  const text = location.hash.slice(1);
+  const name = slug(text);
+  return name ? (text.startsWith('@') ? '@' : '') + name : 'general';
+}
+
 function clearMessages() {
   lastId = 0;
   firstMessage = null;
@@ -379,7 +420,11 @@ function stamp(message, sent, item) {
   button.title = detailFormat.format(sent);
   button.setAttribute('aria-expanded', 'false');
   button.append(time);
-  if (message.author === me) button.append(make('span', 'sent', 'Sent'));
+  if (message.author === me) {
+    const sentMark = make('span', 'sent', 'Sent');
+    sentMark.dataset.id = message.id;
+    button.append(sentMark);
+  }
   button.addEventListener('click', () => {
     const open = item.querySelector('.details');
     const follow = atEnd();
@@ -455,13 +500,129 @@ async function loadOlder() {
 
 async function loadRooms() {
   const rooms = (await getJson('/api/rooms')).map((r) => r.name);
-  if (!rooms.includes(room)) rooms.push(room);
+  if (!isPrivate() && !rooms.includes(room)) rooms.push(room);
   $('rooms').replaceChildren(...rooms.map((name) => {
     const link = make('a', '', name);
     link.href = '#' + name;
     if (name === room) link.setAttribute('aria-current', 'page');
     return link;
   }));
+}
+
+function iconButton(label, path, action) {
+  const button = make('button', 'icon');
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  line.setAttribute('d', path);
+  svg.append(line);
+  button.append(svg);
+  button.addEventListener('click', action);
+  return button;
+}
+
+function friendItem(friend) {
+  const item = make('li', friend.state === 'friend' ? '' : 'request');
+  const avatar = make('span');
+  paintAvatar(avatar, friend.name);
+  avatar.setAttribute('aria-hidden', 'true');
+  const who = make('span', 'who', friend.name);
+  if (friend.state === 'friend') {
+    const link = make('a');
+    link.href = '#@' + friend.name;
+    link.append(avatar, who);
+    const open = room === '@' + friend.name;
+    if (open) link.setAttribute('aria-current', 'page');
+    if (friend.unread && !(open && !document.hidden)) {
+      const count = make('span', 'count', friend.unread > 99 ? '99+' : friend.unread);
+      count.setAttribute('aria-label', friend.unread + ' unread');
+      link.append(count);
+    }
+    item.append(link);
+    return item;
+  }
+  const received = friend.state === 'received';
+  who.append(make('small', '', received ? 'Wants to be friends' : 'Request sent'));
+  item.append(avatar, who);
+  if (received) {
+    const accept = make('button', 'small', 'Accept');
+    accept.type = 'button';
+    accept.setAttribute('aria-label', 'Accept ' + friend.name);
+    accept.addEventListener('click', () => addFriend(friend.name));
+    item.append(accept);
+  }
+  const label = (received ? 'Decline ' : 'Cancel request to ') + friend.name;
+  item.append(iconButton(label, 'M6 6l12 12M18 6L6 18', () => removeFriend(friend.name)));
+  return item;
+}
+
+async function loadFriends() {
+  const asked = ++friendsAsked;
+  const list = await getJson('/api/friends');
+  if (asked !== friendsAsked || !me) return;
+  friends = list;
+  const order = { received: 0, friend: 1, sent: 2 };
+  list.sort((a, b) => order[a.state] - order[b.state]);
+  $('friends').replaceChildren(...list.map(friendItem));
+  $('menu').toggleAttribute('data-alert', list.some((f) => f.state === 'received' || (f.unread && room !== '@' + f.name)));
+  showSeen();
+}
+
+// Marks your messages that the friend in this conversation has read.
+function showSeen() {
+  const friend = isPrivate() && friends.find((f) => '@' + f.name === room);
+  if (!friend) return;
+  for (const mark of document.querySelectorAll('.sent:not(.seen)')) {
+    if (Number(mark.dataset.id) > friend.seen) continue;
+    mark.classList.add('seen');
+    mark.textContent = 'Seen';
+  }
+}
+
+function markRead() {
+  if (!isPrivate() || document.hidden || !lastMessage || lastMessage.author === me) return;
+  post('/api/rooms/' + room + '/read', { id: lastId }).catch(() => {});
+}
+
+async function addFriend(name) {
+  showText('friend-note', '');
+  try {
+    const res = await post('/api/friends', { name });
+    if (res.status === 401) { showLogin(); return false; }
+    if (res.ok) {
+      await loadFriends();
+      return true;
+    }
+    const code = (await res.json()).code;
+    const reasons = { no_account: 'No account is called ' + name + '.', yourself: 'That’s your own username.' };
+    showText('friend-note', reasons[code] || 'Something went wrong. Try again.');
+  } catch {
+    showText('friend-note', 'Can’t reach the server. Try again.');
+  }
+  return false;
+}
+
+async function removeFriend(name) {
+  showText('friend-note', '');
+  try {
+    const res = await fetch('/api/friends/' + name, { method: 'DELETE' });
+    if (res.status === 401) { showLogin(); return; }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    await loadFriends();
+    leaveIfNotFriends();
+  } catch {
+    showText('friend-note', 'Couldn’t do that. Try again.');
+  }
+}
+
+function leaveIfNotFriends() {
+  if (!isPrivate() || friends.some((f) => f.state === 'friend' && '@' + f.name === room)) return;
+  const name = room.slice(1);
+  location.hash = 'general';
+  showText('friend-note', 'You and ' + name + ' aren’t friends.');
 }
 
 // Runs once the stream is open, so nothing sent in between is lost.
@@ -478,20 +639,26 @@ async function catchUp(id, held) {
   }
   held.splice(0).forEach((m) => add(m, true));
   $('empty').hidden = lastId !== 0;
+  markRead();
+  loadFriends().catch(() => {});
 }
 
 function enter() {
-  room = slug(location.hash.slice(1)) || 'general';
+  room = roomFromAddress();
   const id = ++visit;
   stream?.close();
   clearMessages();
   showText('error', '');
-  $('title').textContent = room;
-  $('body').placeholder = 'Message #' + room;
-  document.title = '#' + room + ' · Bloodline';
+  const name = isPrivate() ? room.slice(1) : '#' + room;
+  $('title').textContent = isPrivate() ? name : room;
+  $('body').placeholder = 'Message ' + name;
+  document.title = name + ' · Bloodline';
+  $('empty-text').textContent = isPrivate() ? 'Only you and ' + name + ' are in this conversation.' : 'Say something and start this room’s line.';
+  $('unfriend').hidden = !isPrivate();
   setStatus('wait', 'Connecting');
   if ($('sidebar').matches(':popover-open')) $('sidebar').hidePopover();
   loadRooms().catch(() => {});
+  loadFriends().catch(() => {});
 
   const held = [];
   let ready = false;
@@ -514,8 +681,12 @@ function enter() {
   };
   source.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
-    if (ready) add(message, true); else held.push(message);
+    if (!ready) { held.push(message); return; }
+    add(message, true);
+    markRead();
   });
+  source.addEventListener('friends', () => loadFriends().catch(() => {}));
+  source.addEventListener('unfriended', () => loadFriends().then(leaveIfNotFriends).catch(() => {}));
   // This session ended elsewhere: asking who is logged in shows the login.
   source.addEventListener('logout', () => getJson('/api/me').catch(() => {}));
   source.onerror = () => {
@@ -524,7 +695,7 @@ function enter() {
     setStatus('wait', 'Reconnecting');
     if (source.readyState === EventSource.CLOSED) {
       // Shows the login if the session ended; otherwise tries again soon.
-      getJson('/api/me').catch(() => {});
+      getJson('/api/me').then(loadFriends).then(leaveIfNotFriends).catch(() => {});
       retry();
     }
   };
@@ -559,6 +730,10 @@ function showLogin() {
   visit += 1;
   stream?.close();
   me = '';
+  friends = [];
+  $('friends').replaceChildren();
+  $('menu').removeAttribute('data-alert');
+  showText('friend-note', '');
   clearMessages();
   $('body').value = '';
   $('chat').hidden = true;
@@ -677,6 +852,19 @@ $('new-room').addEventListener('submit', (event) => {
   location.hash = name;
   $('body').focus();
 });
+
+$('new-friend').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const name = $('friend-name').value.trim().replace(/^@/, '').toLowerCase();
+  if (name && await addFriend(name)) $('friend-name').value = '';
+});
+
+$('unfriend').addEventListener('click', () => {
+  const name = room.slice(1);
+  if (confirm('Remove ' + name + ' from your friends? You’ll both lose access to this conversation unless you become friends again.')) removeFriend(name);
+});
+
+document.addEventListener('visibilitychange', markRead);
 
 $('composer').addEventListener('submit', async (event) => {
   event.preventDefault();
