@@ -9,6 +9,7 @@ The server uses only Blood's own packages. The page is plain HTML, CSS and JavaS
 You need Blood 0.0.23 and Clang 16 or newer.
 
 ```sh
+blood pkg fetch
 blood build -o ./bloodline
 ./bloodline
 ```
