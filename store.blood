@@ -112,6 +112,18 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
                 );
                 """,
         },
+        sql.Migration {
+            version: 7,
+            name: "create_profiles",
+            up: """
+                CREATE TABLE profiles(
+                    user TEXT PRIMARY KEY NOT NULL REFERENCES users(name),
+                    display TEXT NOT NULL,
+                    about TEXT NOT NULL,
+                    color INTEGER NOT NULL
+                );
+                """,
+        },
     ]
     let _ = sql.migrate(migrations)?
 }

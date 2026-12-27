@@ -88,10 +88,9 @@ pub const PAGE: str = r##"<!doctype html>
       <p id="friend-note" class="note" role="status" hidden></p>
     </div>
     <div class="account">
-      <span id="my-avatar" class="avatar" aria-hidden="true"></span>
-      <strong id="me"></strong>
-      <button id="open-password" type="button" class="icon" aria-label="Change password" title="Change password">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3"/></svg>
+      <button id="open-profile" type="button" aria-label="Edit your profile" title="Edit your profile">
+        <span id="my-avatar" aria-hidden="true"></span>
+        <span class="who"><strong id="me"></strong><small id="my-handle"></small></span>
       </button>
       <button id="logout" type="button" class="icon" aria-label="Log out" title="Log out">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg>
@@ -144,6 +143,57 @@ pub const PAGE: str = r##"<!doctype html>
     </div>
   </main>
 </div>
+
+<dialog id="profile-dialog" aria-labelledby="profile-title">
+  <form id="profile-form">
+    <div class="card">
+      <span id="profile-avatar" aria-hidden="true"></span>
+      <div>
+        <h2 id="profile-title">Your profile</h2>
+        <p id="profile-handle" class="handle"></p>
+      </div>
+    </div>
+    <label for="display">Display name</label>
+    <input id="display" maxlength="40" autocomplete="off" aria-describedby="display-hint">
+    <small id="display-hint">Leave it empty to show your username.</small>
+    <label for="about">About you</label>
+    <textarea id="about" rows="3" maxlength="200"></textarea>
+    <fieldset>
+      <legend>Color</legend>
+      <div class="swatches">
+          <input type="radio" name="color" value="0" class="hue-0" aria-label="Red" title="Red">
+          <input type="radio" name="color" value="1" class="hue-1" aria-label="Orange" title="Orange">
+          <input type="radio" name="color" value="2" class="hue-2" aria-label="Blue" title="Blue">
+          <input type="radio" name="color" value="3" class="hue-3" aria-label="Green" title="Green">
+          <input type="radio" name="color" value="4" class="hue-4" aria-label="Teal" title="Teal">
+          <input type="radio" name="color" value="5" class="hue-5" aria-label="Sky" title="Sky">
+          <input type="radio" name="color" value="6" class="hue-6" aria-label="Violet" title="Violet">
+          <input type="radio" name="color" value="7" class="hue-7" aria-label="Pink" title="Pink">
+      </div>
+    </fieldset>
+    <p id="profile-error" class="error" role="alert" hidden></p>
+    <div class="actions">
+      <button id="open-password" type="button" class="link">Change password</button>
+      <button id="profile-close" type="button" class="quiet">Cancel</button>
+      <button id="profile-save" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="person-dialog" aria-labelledby="person-name">
+  <div class="card">
+    <span id="person-avatar" aria-hidden="true"></span>
+    <div>
+      <h2 id="person-name"></h2>
+      <p id="person-handle" class="handle"></p>
+    </div>
+  </div>
+  <p id="person-about"></p>
+  <div class="actions">
+    <button id="person-action" type="button" class="quiet"></button>
+    <button id="person-close" type="button" class="primary">Close</button>
+  </div>
+</dialog>
 
 <dialog id="members-dialog" aria-labelledby="members-title">
   <h2 id="members-title">Members</h2>
@@ -301,7 +351,26 @@ dialog h3 { margin: 1.25rem 0 0; font-size: 1rem; }
 #invite p { color: var(--muted); font-size: .9375rem; }
 .note { padding: .4rem .75rem; color: var(--muted); font-size: .875rem; }
 .account { display: flex; align-items: center; gap: .65rem; padding: .75rem 0 0 .25rem; border-top: 1px solid var(--line); }
-.account strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#open-profile { flex: 1; min-width: 0; display: flex; align-items: center; gap: .65rem; padding: .35rem .5rem .35rem .25rem; border-radius: .6rem; text-align: left; }
+#open-profile:hover { background: var(--hover); }
+#open-profile .who { min-width: 0; line-height: 1.25; }
+#open-profile strong, #open-profile small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#open-profile small, .handle { color: var(--muted); font-size: .875rem; }
+[data-named] { unicode-bidi: isolate; }
+.who .handle { display: block; font-size: .8125rem; line-height: 1.3; }
+a[aria-current] .handle { color: inherit; font-weight: 400; }
+.card { display: flex; align-items: center; gap: 1rem; }
+.card > div { min-width: 0; }
+.card h2 { overflow-wrap: anywhere; }
+.card .avatar { width: 4.5rem; height: 4.5rem; font: 600 2rem/1 var(--display); }
+#person-about { margin-top: 1.25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+dialog textarea { display: block; width: 100%; resize: vertical; }
+fieldset { margin: 1rem 0 0; padding: 0; border: 0; }
+legend { padding: 0; font-weight: 600; font-size: .9375rem; }
+.swatches { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
+.swatches input { appearance: none; flex: none; width: 2.25rem; height: 2.25rem; margin: 0; padding: 0; border: 3px solid var(--bg); border-radius: 50%; background: oklch(.52 .14 var(--hue)); cursor: pointer; }
+.swatches input:checked { box-shadow: 0 0 0 3px var(--text); }
+#profile-form .link { margin-right: auto; font-size: .9375rem; }
 
 /* Avatars */
 .avatar { flex: none; width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; background: oklch(.52 .14 var(--hue, 15)); }
@@ -340,7 +409,10 @@ header h1 { min-width: 0; font: 600 1.875rem/1.2 var(--display); overflow: hidde
 #messages li.next::after { content: ""; position: absolute; left: calc(1.25rem - 4.5px); top: .75rem; width: 9px; height: 9px; border-radius: 50%; background: var(--strand); box-shadow: 0 0 0 3px var(--bg); }
 #messages li.day { padding: 1.5rem 0 .5rem 3.75rem; color: var(--text); font: 600 1.125rem/1.4 var(--display); }
 #messages li.day::after { content: ""; box-sizing: border-box; position: absolute; left: calc(1.25rem - 8px); top: 1.8rem; width: 16px; height: 16px; border: 3px solid var(--thread); border-radius: 50%; background: var(--bg); }
-#messages .author { display: block; overflow-wrap: anywhere; color: light-dark(oklch(.45 .13 var(--hue)), oklch(.8 .1 var(--hue))); }
+#messages .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; }
+#messages .author { min-width: 0; padding: 0; font-weight: 600; text-align: left; overflow-wrap: anywhere; color: light-dark(oklch(.45 .13 var(--hue)), oklch(.8 .1 var(--hue))); }
+#messages .author:hover { text-decoration: underline; text-underline-offset: .2em; }
+#messages .avatar { cursor: pointer; }
 #messages .mine .line { margin-left: -.7rem; padding: .3rem .7rem; border-radius: .6rem; background: var(--mine); }
 #messages .line { display: flex; align-items: baseline; gap: 1rem; }
 #messages p { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -419,6 +491,7 @@ let rooms = [];
 let roomsAsked = 0;
 // Shown after leaving a conversation that closed.
 let notice = '';
+let drafts = new Map();
 // The room being left on purpose.
 let leaving = '';
 let friends = [];
@@ -442,16 +515,101 @@ function slug(text) {
     .replace(/[^a-z0-9]+/g, '-').slice(0, 32).replace(/^-+|-+$/g, '');
 }
 
-// Each name always gets the same color.
+// People. Profiles load the first time a name is shown, and then update every place that shows it.
+
+const NO_PROFILE = { display: '', about: '', color: -1 };
+const HUES = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => 'hue-' + n);
+let profiles = new Map();
+
+function profileOf(name) {
+  if (!profiles.has(name)) loadProfile(name);
+  return profiles.get(name) || NO_PROFILE;
+}
+
+async function loadProfile(name) {
+  const cache = profiles;
+  if (!cache.has(name)) cache.set(name, null);
+  // Some messages are older than accounts, and signed with names no account can have.
+  if (!/^[a-z0-9-]{2,24}$/.test(name)) return;
+  try {
+    const res = await fetch('/api/people/' + name);
+    if (res.status === 404) return;
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    cache.set(name, await res.json());
+    if (cache === profiles) showPerson(name);
+  } catch {
+    // Tries again the next time the name is shown.
+    if (!cache.get(name)) cache.delete(name);
+  }
+}
+
+function displayOf(name) {
+  return profileOf(name).display || name;
+}
+
+// The color this person chose, or one that is always the same for their name.
 function hueOf(name) {
+  const { color } = profileOf(name);
+  if (color >= 0) return HUES[color];
   let sum = 0;
   for (const c of name) sum = (sum * 31 + c.codePointAt(0)) % 9973;
-  return 'hue-' + (sum % 8);
+  return HUES[sum % 8];
+}
+
+function paintHue(node, name) {
+  node.classList.remove(...HUES);
+  node.classList.add(hueOf(name));
+  node.dataset.person = name;
 }
 
 function paintAvatar(node, name) {
-  node.className = 'avatar ' + hueOf(name);
-  node.textContent = [...name][0].toUpperCase();
+  node.classList.add('avatar');
+  paintHue(node, name);
+  node.textContent = [...displayOf(name)][0].toUpperCase();
+}
+
+function paintName(node, name) {
+  node.dataset.person = name;
+  node.dataset.named = 'display';
+  node.textContent = displayOf(name);
+  node.title = '@' + name;
+}
+
+// Display names can repeat, so the username stays beside them.
+function paintHandle(node, name) {
+  node.dataset.person = name;
+  node.dataset.named = 'handle';
+  node.textContent = displayOf(name) === name ? '' : '@' + name;
+}
+
+function showPerson(name) {
+  for (const node of document.querySelectorAll('[data-person]')) {
+    if (node.dataset.person !== name) continue;
+    if (node.classList.contains('avatar')) paintAvatar(node, name);
+    else if (node.dataset.named === 'display') paintName(node, name);
+    else if (node.dataset.named === 'handle') paintHandle(node, name);
+    else paintHue(node, name);
+  }
+  if (room === '@' + name) showHeading();
+}
+
+function named(tag, className, name) {
+  const node = make(tag, className);
+  paintName(node, name);
+  return node;
+}
+
+function handled(name) {
+  const node = make('span', 'handle');
+  paintHandle(node, name);
+  return node;
+}
+
+// The display name with the username under it.
+function whoIs(name) {
+  const who = make('span', 'who');
+  who.append(named('span', '', name), handled(name));
+  return who;
 }
 
 function showText(id, text) {
@@ -609,14 +767,21 @@ function render(message, before, live) {
   const sent = new Date(message.sent_at);
   const newDay = !before || new Date(before.sent_at).toDateString() !== sent.toDateString();
   const grouped = !newDay && before.author === message.author && message.sent_at - before.sent_at < GROUP_MS;
-  const item = make('li', (grouped ? 'next ' : 'first ') + hueOf(message.author));
+  const item = make('li', grouped ? 'next' : 'first');
+  paintHue(item, message.author);
   item.classList.toggle('mine', message.author === me);
   item.classList.toggle('new', live);
   if (!grouped) {
     const avatar = make('span');
     paintAvatar(avatar, message.author);
     avatar.setAttribute('aria-hidden', 'true');
-    item.append(avatar, make('strong', 'author', message.author));
+    const author = named('button', 'author', message.author);
+    author.type = 'button';
+    author.addEventListener('click', () => openPerson(message.author));
+    avatar.addEventListener('click', () => openPerson(message.author));
+    const by = make('div', 'by');
+    by.append(author, handled(message.author));
+    item.append(avatar, by);
   }
   const line = make('div', 'line');
   item.dataset.id = message.id;
@@ -707,7 +872,7 @@ function person(name, ...extras) {
   const avatar = make('span');
   paintAvatar(avatar, name);
   avatar.setAttribute('aria-hidden', 'true');
-  item.append(avatar, make('span', 'who', name), ...extras);
+  item.append(avatar, whoIs(name), ...extras);
   return item;
 }
 
@@ -799,7 +964,7 @@ function friendItem(friend) {
   const avatar = make('span');
   paintAvatar(avatar, friend.name);
   avatar.setAttribute('aria-hidden', 'true');
-  const who = make('span', 'who', friend.name);
+  const who = whoIs(friend.name);
   if (friend.state === 'friend') {
     const link = make('a');
     link.href = '#@' + friend.name;
@@ -851,7 +1016,8 @@ async function loadFriends() {
 function showPresence() {
   const friend = isPrivate() && friends.find((f) => '@' + f.name === room);
   const status = friend && (friend.online ? 'Online' : 'Offline');
-  $('presence').textContent = status || (lockedRoom() ? 'Private' : '');
+  const handle = friend && displayOf(friend.name) !== friend.name ? '@' + friend.name + ' · ' : '';
+  $('presence').textContent = status ? handle + status : lockedRoom() ? 'Private' : '';
   $('open-members').hidden = !lockedRoom();
 }
 
@@ -864,7 +1030,7 @@ function presenceChanged() {
 // Shows that `name` is typing for a few seconds; an empty name clears it.
 function showTyping(name) {
   clearTimeout(typingTimer);
-  $('typing').textContent = name && name + ' is typing…';
+  $('typing').textContent = name && displayOf(name) + ' is typing…';
   if (name) typingTimer = setTimeout(showTyping, 5000, '');
 }
 
@@ -942,22 +1108,33 @@ async function catchUp(id, held) {
   loadFriends().catch(() => {});
 }
 
+function showHeading() {
+  const name = isPrivate() ? displayOf(room.slice(1)) : '#' + room;
+  $('title').textContent = isPrivate() ? name : room;
+  $('title').className = isPrivate() ? '' : 'room';
+  if (isPrivate()) paintAvatar($('title-avatar'), room.slice(1));
+  $('title-avatar').hidden = !isPrivate();
+  showPresence();
+  $('body').placeholder = 'Message ' + name;
+  document.title = name + ' · Bloodline';
+  $('empty-text').textContent = isPrivate() ? 'Only you and ' + name + ' are in this conversation.' : 'Say something and start this room’s line.';
+}
+
 function enter() {
-  room = roomFromAddress();
+  const next = roomFromAddress();
+  if (next !== room) {
+    // Each conversation keeps its own draft, so private words don't follow you into a room.
+    drafts.set(room, $('body').value);
+    $('body').value = drafts.get(next) || '';
+  }
+  room = next;
   const id = ++visit;
   stream?.close();
   clearMessages();
   showText('error', notice);
   notice = '';
   $('members-dialog').close();
-  const name = isPrivate() ? room.slice(1) : '#' + room;
-  $('title').textContent = isPrivate() ? name : room;
-  $('title').className = isPrivate() ? '' : 'room';
-  if (isPrivate()) paintAvatar($('title-avatar'), name);
-  $('title-avatar').hidden = !isPrivate();
-  $('body').placeholder = 'Message ' + name;
-  document.title = name + ' · Bloodline';
-  $('empty-text').textContent = isPrivate() ? 'Only you and ' + name + ' are in this conversation.' : 'Say something and start this room’s line.';
+  showHeading();
   showPresence();
   $('unfriend').hidden = !isPrivate();
   $('block').hidden = !isPrivate();
@@ -1002,6 +1179,7 @@ function enter() {
     const name = JSON.parse(event.data).name;
     if (name !== me) showTyping(name);
   });
+  source.addEventListener('profile', (event) => loadProfile(JSON.parse(event.data).name));
   source.addEventListener('presence', presenceChanged);
   source.addEventListener('friends', () => loadFriends().catch(() => {}));
   // The server stopped this stream, so the conversation can't stay open.
@@ -1047,8 +1225,9 @@ function setCreating(value) {
 }
 
 function showLogin() {
-  $('password-dialog').close();
-  $('members-dialog').close();
+  for (const dialog of document.querySelectorAll('dialog')) dialog.close();
+  profiles = new Map();
+  drafts = new Map();
   notice = '';
   rooms = [];
   $('rooms').replaceChildren();
@@ -1071,7 +1250,9 @@ function showLogin() {
 
 function showChat(name) {
   me = name;
-  $('me').textContent = name;
+  loadProfile(name);
+  paintName($('me'), name);
+  paintHandle($('my-handle'), name);
   paintAvatar($('my-avatar'), name);
   $('welcome').hidden = true;
   $('chat').hidden = false;
@@ -1117,8 +1298,77 @@ function setPasswordDone(done) {
   $('password-close').textContent = done ? 'Close' : 'Cancel';
 }
 
-$('open-password').addEventListener('click', () => {
+// Profiles
+
+let shownPerson = '';
+
+// Shows the chosen name and color on the avatar before they're saved.
+function previewProfile() {
+  const color = document.querySelector('input[name="color"]:checked');
+  $('profile-avatar').className = 'avatar hue-' + color.value;
+  $('profile-avatar').textContent = [...($('display').value.trim() || me)][0].toUpperCase();
+}
+
+function openProfile() {
   if ($('sidebar').matches(':popover-open')) $('sidebar').hidePopover();
+  const { display, about } = profileOf(me);
+  $('profile-handle').textContent = '@' + me;
+  $('display').value = display;
+  $('about').value = about;
+  document.querySelector('input[name="color"][value="' + hueOf(me).slice(4) + '"]').checked = true;
+  showText('profile-error', '');
+  previewProfile();
+  $('profile-dialog').showModal();
+}
+
+function openPerson(name) {
+  if (name === me) { openProfile(); return; }
+  shownPerson = name;
+  paintAvatar($('person-avatar'), name);
+  paintName($('person-name'), name);
+  $('person-handle').textContent = '@' + name;
+  $('person-about').textContent = profileOf(name).about;
+  const state = friends.find((f) => f.name === name)?.state;
+  const labels = { friend: 'Message', received: 'Accept friend request', sent: 'Request sent', blocked: 'Blocked' };
+  $('person-action').textContent = labels[state] || 'Add friend';
+  $('person-action').disabled = state === 'sent' || state === 'blocked';
+  // Names from before accounts can't be added.
+  $('person-action').hidden = !profiles.get(name);
+  $('person-dialog').showModal();
+}
+
+$('open-profile').addEventListener('click', openProfile);
+$('profile-form').addEventListener('input', previewProfile);
+$('profile-close').addEventListener('click', () => $('profile-dialog').close());
+$('person-close').addEventListener('click', () => $('person-dialog').close());
+
+$('profile-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('profile-save').disabled = true;
+  showText('profile-error', '');
+  try {
+    const color = Number(document.querySelector('input[name="color"]:checked').value);
+    const res = await post('/api/profile', { display: $('display').value, about: $('about').value, color });
+    if (res.status === 401) { showLogin(); return; }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    await loadProfile(me);
+    $('profile-dialog').close();
+  } catch {
+    showText('profile-error', 'Couldn’t save your profile. Try again.');
+  } finally {
+    $('profile-save').disabled = false;
+  }
+});
+
+$('person-action').addEventListener('click', async () => {
+  const name = shownPerson;
+  $('person-dialog').close();
+  if (friends.some((f) => f.name === name && f.state === 'friend')) location.hash = '@' + name;
+  else if (!await sendName('/api/friends', name)) showText('error', $('friend-note').textContent);
+});
+
+$('open-password').addEventListener('click', () => {
+  $('profile-dialog').close();
   $('password-user').value = me;
   setPasswordDone(false);
   $('password-dialog').showModal();
