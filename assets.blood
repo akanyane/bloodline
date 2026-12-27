@@ -21,22 +21,30 @@ pub const PAGE: str = r##"<!doctype html>
 </head>
 <body>
 
+<svg class="defs" aria-hidden="true">
+  <symbol id="strands" viewBox="0 0 600 900" preserveAspectRatio="xMidYMid slice">
+    <g class="far">
+      <path d="M-20 60c190 70 120 250 260 350s60 300 240 520"/>
+      <path d="M640 190c-170 40-120 210-250 300S250 760 90 930"/>
+    </g>
+    <g class="near">
+      <path pathLength="1" d="M180-10V910"/>
+      <path pathLength="1" d="M180 120c0 110 170 60 170 190v600"/>
+      <path pathLength="1" d="M520-10v80c0 150-170 100-170 240"/>
+      <path pathLength="1" d="M350 400c0 110 150 70 150 190v320"/>
+      <path pathLength="1" d="M180 330c0 90-110 60-110 160v420"/>
+    </g>
+    <g class="nodes">
+      <circle cx="180" cy="110" r="17"/><circle cx="180" cy="320" r="17"/><circle cx="350" cy="310" r="22"/>
+      <circle cx="350" cy="400" r="10"/><circle cx="70" cy="500" r="17"/><circle cx="500" cy="600" r="17"/>
+      <circle cx="520" cy="70" r="17"/><circle cx="180" cy="560" r="10"/><circle cx="350" cy="640" r="10"/>
+    </g>
+  </symbol>
+</svg>
+
 <div id="welcome" hidden>
   <div class="cover">
-    <svg viewBox="0 0 600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
-        <path d="M180 -10V910"/>
-        <path d="M180 120c0 110 170 60 170 190v600"/>
-        <path d="M350 400c0 110 150 70 150 190v320"/>
-        <path d="M180 330c0 90-110 60-110 160v420"/>
-        <path d="M350 310c0-140 170-90 170-240v-80"/>
-      </g>
-      <g fill="currentColor">
-        <circle cx="180" cy="110" r="13"/><circle cx="180" cy="320" r="13"/><circle cx="350" cy="310" r="13"/>
-        <circle cx="350" cy="395" r="9"/><circle cx="70" cy="500" r="13"/><circle cx="500" cy="600" r="13"/>
-        <circle cx="520" cy="70" r="13"/><circle cx="180" cy="560" r="9"/><circle cx="350" cy="640" r="9"/>
-      </g>
-    </svg>
+    <svg class="art" aria-hidden="true"><use href="#strands"/></svg>
     <p>Conversations that keep their thread.</p>
   </div>
   <form id="login">
@@ -56,6 +64,7 @@ pub const PAGE: str = r##"<!doctype html>
 
 <div id="chat" hidden>
   <aside id="sidebar" popover>
+    <svg class="art" aria-hidden="true"><use href="#strands"/></svg>
     <p class="wordmark">Bloodline</p>
     <div class="lists">
       <h2 id="rooms-title">Rooms</h2>
@@ -94,6 +103,7 @@ pub const PAGE: str = r##"<!doctype html>
       <button id="menu" class="icon" popovertarget="sidebar" aria-label="Rooms, friends and account">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
+      <span id="title-avatar" aria-hidden="true" hidden></span>
       <h1 id="title"></h1>
       <span id="presence"></span>
       <button id="open-members" type="button" class="icon" aria-label="Members" title="Members" hidden>
@@ -111,6 +121,12 @@ pub const PAGE: str = r##"<!doctype html>
       <button id="older" type="button" class="link" hidden>Load older messages</button>
       <ol id="messages" role="log"></ol>
       <div id="empty" hidden>
+        <svg viewBox="0 0 240 170" aria-hidden="true">
+          <path class="strand-a" d="M50 0c0 70 70 50 70 110v60"/>
+          <path class="strand-b" d="M190 0c0 70-70 50-70 110"/>
+          <circle class="strand-a" cx="61" cy="38" r="11"/><circle class="strand-b" cx="179" cy="38" r="11"/>
+          <circle class="ring" cx="120" cy="116" r="17"/>
+        </svg>
         <h2>Nothing here yet</h2>
         <p id="empty-text"></p>
       </div>
@@ -182,8 +198,10 @@ pub const STYLE: str = r##":root {
   --thread: light-dark(#e3a9b1, #6e2532);
   --button: #b3152f;
   --button-hover: #960f26;
+  --on-button: #fff;
+  --mine: light-dark(#fbeceb, #241519);
+  --deep: light-dark(#8a0e24, #4a0a17);
   --display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
-  --radius: .75rem;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -194,6 +212,11 @@ button { cursor: pointer; border: 0; background: none; }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 svg { display: block; }
+.defs { position: absolute; width: 0; height: 0; }
+.art { position: absolute; inset: 0; width: 100%; height: 100%; }
+.far { fill: none; stroke: rgb(0 0 0 / .16); stroke-width: 74; stroke-linecap: round; }
+.near { fill: none; stroke: #e0566b; stroke-width: 5; stroke-linecap: round; }
+.nodes { fill: #ffd9dc; }
 .wordmark { font: 600 1.5rem/1.2 var(--display); color: var(--accent); letter-spacing: -.01em; }
 .error { color: var(--accent); font-size: .9375rem; }
 .icon { flex: none; width: 2.5rem; height: 2.5rem; display: grid; place-items: center; padding: 0; border-radius: .6rem; color: var(--muted); }
@@ -204,17 +227,18 @@ input, textarea { background: var(--raised); border: 1px solid var(--field-line)
 
 /* Welcome */
 #welcome { min-height: 100%; display: grid; grid-template-columns: 1.1fr 1fr; }
-.cover { position: relative; overflow: hidden; background: #8f0f25; color: #fff; }
-.cover svg { position: absolute; inset: 0; width: 100%; height: 100%; color: #c93a51; mask-image: linear-gradient(#000 50%, transparent 78%); }
-.cover p { position: absolute; left: 3rem; right: 3rem; bottom: 3rem; max-width: 12em; font: 600 clamp(1.75rem, 3.4vw, 3rem)/1.12 var(--display); letter-spacing: -.02em; text-wrap: balance; }
+.cover { position: relative; overflow: hidden; background: linear-gradient(160deg, #b81c37, #7d0b1f 70%); color: #fff; }
+.cover .art { mask-image: linear-gradient(#000 50%, transparent 78%); }
+.cover p { position: absolute; left: 3rem; right: 3rem; bottom: 3rem; max-width: 11em; font: 600 clamp(2rem, 4.2vw, 3.75rem)/1.05 var(--display); letter-spacing: -.02em; text-wrap: balance; }
 #login { align-self: center; justify-self: center; width: min(22rem, 100% - 2.5rem); padding: 2rem 0; display: flex; flex-direction: column; }
-#login h1 { margin: 2rem 0 .5rem; font: 600 2rem/1.2 var(--display); letter-spacing: -.02em; }
+#login h1 { margin: 2rem 0 .75rem; font: 600 2.75rem/1.05 var(--display); letter-spacing: -.02em; }
 form label { display: block; margin: 1rem 0 .35rem; font-weight: 600; font-size: .9375rem; }
 form small { display: block; margin-top: .35rem; color: var(--muted); font-size: .875rem; }
+#login input { min-height: 3rem; }
 #login .error { margin-top: 1rem; }
-#login .primary { margin-top: 1.5rem; }
+#login .primary { min-height: 3rem; margin-top: 1.5rem; }
 .primary, .quiet { padding: .7rem 1rem; border-radius: .6rem; font-weight: 600; }
-.primary { background: var(--button); color: #fff; }
+.primary { background: var(--button); color: var(--on-button); }
 .quiet:hover { background: var(--hover); }
 .primary:hover:not(:disabled) { background: var(--button-hover); }
 .switch { margin-top: 1.25rem; color: var(--muted); }
@@ -228,20 +252,25 @@ dialog .error, #password-done { margin-top: 1rem; }
 .actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1.5rem; }
 
 /* Sidebar */
-#chat { height: 100%; display: grid; grid-template-columns: 17rem minmax(0, 1fr); }
+#chat { height: 100%; display: grid; grid-template-columns: 18rem minmax(0, 1fr); }
+/* The sidebar keeps the red of the welcome screen, so it has its own colors. */
 #sidebar {
-  position: static; width: auto; height: auto; min-height: 0; margin: 0; padding: 1.25rem .75rem .75rem; border: 0; overflow: hidden;
-  display: flex; flex-direction: column; background: var(--surface); color: inherit;
+  --surface: var(--deep); --text: #fff1f1; --muted: #f3bfc6; --line: rgb(255 255 255 / .18); --field-line: rgb(255 255 255 / .42);
+  --raised: rgb(0 0 0 / .2); --hover: rgb(255 255 255 / .12); --accent: #fff; --button: #fff1f0; --button-hover: #fff; --on-button: #8a0e24;
+  position: relative; width: auto; height: auto; min-height: 0; margin: 0; padding: 1.25rem .75rem .75rem; border: 0; overflow: hidden;
+  display: flex; flex-direction: column; background: var(--deep); color: var(--text);
 }
-#sidebar .wordmark { padding: 0 .75rem; }
+#sidebar > * { position: relative; }
+#sidebar .art { position: absolute; inset: 45% 0 0; height: 55%; opacity: .25; mask-image: linear-gradient(transparent, #000 70%); }
+#sidebar .wordmark { padding: 0 .75rem; font-size: 1.875rem; }
 #sidebar h2 { margin: 1.75rem .75rem .4rem; font-size: .875rem; font-weight: 600; color: var(--muted); }
 .lists { flex: 1; min-height: 0; overflow-y: auto; }
 #friends { list-style: none; margin: 0; padding: 0; }
 #rooms a, #friends a { display: flex; align-items: center; gap: .5rem; margin-bottom: 2px; padding: .45rem .75rem; border-radius: .6rem; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
 #rooms a::before { content: "#"; color: var(--muted); }
 #rooms a:hover, #friends a:hover { background: var(--hover); }
-#rooms a[aria-current], #friends a[aria-current] { background: var(--button); color: #fff; font-weight: 600; }
-#rooms a[aria-current]::before { color: #ffd0d7; }
+#rooms a[aria-current], #friends a[aria-current] { background: var(--button); color: var(--on-button); font-weight: 600; }
+#rooms a[aria-current]::before { color: inherit; }
 .lists :focus-visible { outline-offset: -2px; }
 #friends li { display: flex; align-items: center; }
 #friends a { flex: 1; min-width: 0; }
@@ -249,14 +278,14 @@ dialog .error, #password-done { margin-top: 1rem; }
 #friends .who { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
 #friends .request { padding: .35rem 0 .35rem .75rem; gap: .5rem; }
 #friends .request small { display: block; color: var(--muted); font-size: .8125rem; }
-.small { padding: .3rem .7rem; border-radius: .5rem; background: var(--button); color: #fff; font-size: .875rem; font-weight: 600; }
+.small { padding: .3rem .7rem; border-radius: .5rem; background: var(--button); color: var(--on-button); font-size: .875rem; font-weight: 600; }
 .small:hover { background: var(--button-hover); }
-.plain { background: none; color: var(--text); border: 1px solid var(--field-line); }
+.plain { background: var(--surface); color: var(--text); border: 1px solid var(--field-line); }
 .plain:hover { background: var(--hover); }
 #friends .request { flex-wrap: wrap; }
 .choices { display: flex; gap: .35rem; width: 100%; }
 .choices .small { flex: 1; padding-inline: .25rem; }
-.count { min-width: 1.4rem; padding: 0 .4rem; border-radius: 1rem; background: var(--button); color: #fff; font-size: .8125rem; font-weight: 600; text-align: center; }
+.count { min-width: 1.4rem; padding: 0 .4rem; border-radius: 1rem; background: var(--button); color: var(--on-button); font-size: .8125rem; font-weight: 600; text-align: center; }
 .quick { display: flex; flex-wrap: wrap; gap: .25rem; padding: .5rem 2px 0; }
 .quick input { flex: 1; min-width: 0; font-size: .9375rem; }
 #rooms a.locked::before { content: none; }
@@ -275,39 +304,44 @@ dialog h3 { margin: 1.25rem 0 0; font-size: 1rem; }
 .account strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Avatars */
-.avatar { flex: none; width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; background: oklch(.48 .1 var(--hue, 15)); }
+.avatar { flex: none; width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; background: oklch(.52 .14 var(--hue, 15)); }
 .online { position: relative; }
 .online::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: .7rem; height: .7rem; border: 2px solid var(--surface); border-radius: 50%; background: #2f9e62; }
-a[aria-current] .online::after { border-color: var(--button); background: #5fdc98; }
+a[aria-current] .online::after { border-color: var(--button); }
 .hue-0 { --hue: 15; } .hue-1 { --hue: 45; } .hue-2 { --hue: 265; } .hue-3 { --hue: 160; }
 .hue-4 { --hue: 195; } .hue-5 { --hue: 240; } .hue-6 { --hue: 290; } .hue-7 { --hue: 335; }
 
 /* Conversation */
 main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-header { display: flex; align-items: center; gap: .75rem; min-height: 3.75rem; padding: .5rem 1.5rem; border-bottom: 1px solid var(--line); }
+header { display: flex; align-items: center; gap: .75rem; min-height: 4.75rem; padding: .5rem 1.5rem; border-bottom: 1px solid var(--line); }
 #presence { flex: 1; color: var(--muted); font-size: .875rem; }
-header h1 { min-width: 0; font: 600 1.375rem/1.3 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header h1.room::before { content: "#"; margin-right: .15em; color: var(--accent); }
+header h1 { min-width: 0; font: 600 1.875rem/1.2 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #menu { display: none; position: relative; }
 #menu[data-alert]::after { content: ""; position: absolute; top: .45rem; right: .4rem; width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); }
 #status { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .875rem; }
 #status::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: #c98a1b; }
 #status[data-state="live"]::before { background: #2f9e62; }
+.scroll, .lists, .people { scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
 #older { display: block; margin: 1rem auto 0; }
 .scroll:focus-visible { outline-offset: -2px; }
 #messages, #composer, .dock .error { width: 100%; max-width: 50rem; margin-inline: auto; }
 #messages { list-style: none; margin-block: 0; padding: 1.25rem 1.5rem; }
-#messages li { position: relative; padding: .15rem 0 .15rem 3.5rem; }
-/* The line that runs through every message. */
-#messages li::before { content: ""; position: absolute; left: calc(1.125rem - 1px); top: 0; bottom: 0; width: 2px; background: var(--thread); }
-#messages li:first-child::before { top: 1.25rem; }
+#messages li { position: relative; padding: .15rem 0 .15rem 3.75rem; }
+#messages .avatar { width: 2.5rem; height: 2.5rem; font-size: 1.0625rem; }
+/* The line that runs through every message, in the color of whoever is speaking. */
+#messages li::before { content: ""; position: absolute; left: calc(1.25rem - 1.5px); top: 0; bottom: 0; width: 3px; background: var(--strand, var(--thread)); }
+#messages li[class*="hue-"] { --strand: light-dark(oklch(.72 .12 var(--hue)), oklch(.55 .12 var(--hue))); }
+#messages li:first-child::before { top: 1.8rem; }
 #messages li:last-child::before { bottom: auto; height: 1.25rem; }
 #messages li.first { margin-top: 0; padding-top: 1rem; }
 #messages li .avatar { position: absolute; left: 0; top: 1rem; box-shadow: 0 0 0 4px var(--bg); }
-#messages li.next::after { content: ""; position: absolute; left: calc(1.125rem - 4px); top: .7rem; width: 8px; height: 8px; border-radius: 50%; background: var(--thread); box-shadow: 0 0 0 3px var(--bg); }
-#messages li.day { padding: 1.25rem 0 .25rem 3.5rem; color: var(--muted); font-size: .875rem; font-weight: 600; }
-#messages .author { display: block; overflow-wrap: anywhere; }
-#messages .mine .author { color: var(--accent); }
+#messages li.next::after { content: ""; position: absolute; left: calc(1.25rem - 4.5px); top: .75rem; width: 9px; height: 9px; border-radius: 50%; background: var(--strand); box-shadow: 0 0 0 3px var(--bg); }
+#messages li.day { padding: 1.5rem 0 .5rem 3.75rem; color: var(--text); font: 600 1.125rem/1.4 var(--display); }
+#messages li.day::after { content: ""; box-sizing: border-box; position: absolute; left: calc(1.25rem - 8px); top: 1.8rem; width: 16px; height: 16px; border: 3px solid var(--thread); border-radius: 50%; background: var(--bg); }
+#messages .author { display: block; overflow-wrap: anywhere; color: light-dark(oklch(.45 .13 var(--hue)), oklch(.8 .1 var(--hue))); }
+#messages .mine .line { margin-left: -.7rem; padding: .3rem .7rem; border-radius: .6rem; background: var(--mine); }
 #messages .line { display: flex; align-items: baseline; gap: 1rem; }
 #messages p { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .stamp { flex: none; display: flex; gap: .4rem; padding: .1rem .3rem; margin-right: -.3rem; border-radius: .35rem; color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
@@ -320,15 +354,20 @@ header h1 { min-width: 0; font: 600 1.375rem/1.3 var(--display); overflow: hidde
 .details { color: var(--muted); font-size: .8125rem; }
 #messages li.new { animation: arrive .25s ease-out; }
 @keyframes arrive { from { opacity: 0; transform: translateY(.5rem); } }
-#empty { padding: 18vh 1.5rem 0; text-align: center; color: var(--muted); }
-#empty h2 { margin-bottom: .25rem; font: 600 1.5rem/1.3 var(--display); color: var(--text); }
+#empty svg { width: 15rem; margin: 0 auto 1.25rem; }
+#empty path { fill: none; stroke-width: 5; stroke-linecap: round; }
+#empty .strand-a { stroke: oklch(.62 .16 15); } #empty .strand-b { stroke: oklch(.62 .12 265); }
+#empty circle.strand-a { fill: oklch(.62 .16 15); } #empty circle.strand-b { fill: oklch(.62 .12 265); }
+#empty .ring { fill: var(--bg); stroke: oklch(.62 .16 15); stroke-width: 6; }
+#empty { padding: 0 1.5rem 2rem; text-align: center; color: var(--muted); }
+#empty h2 { margin-bottom: .25rem; font: 600 2.25rem/1.15 var(--display); letter-spacing: -.02em; color: var(--text); }
 
 /* Composer */
 .dock { position: relative; padding: .5rem 1.5rem 1.25rem; }
 #typing { position: absolute; left: 0; right: 0; bottom: 0; max-width: 50rem; margin-inline: auto; padding-inline: 1.25rem; color: var(--muted); font-size: .8125rem; line-height: 1.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock .error { padding: 0 .25rem .5rem; }
-#composer { display: flex; align-items: flex-end; gap: .25rem; padding: .35rem; border: 1px solid var(--field-line); border-radius: 1.25rem; background: var(--raised); }
-#composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#composer { display: flex; align-items: flex-end; gap: .25rem; padding: .35rem; border: 1px solid var(--field-line); border-radius: 1.6rem; background: var(--raised); box-shadow: 0 6px 24px light-dark(rgb(90 20 30 / .1), rgb(0 0 0 / .35)); }
+#composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 6px 24px light-dark(rgb(90 20 30 / .1), rgb(0 0 0 / .35)); }
 #composer textarea { flex: 1; min-width: 0; max-height: 10rem; padding: .5rem .8rem; border: 0; outline: 0; background: none; resize: none; field-sizing: content; }
 .send, .send:hover { border-radius: 50%; background: var(--button); color: #fff; }
 .send:hover:not(:disabled) { background: var(--button-hover); }
@@ -336,22 +375,28 @@ header h1 { min-width: 0; font: 600 1.375rem/1.3 var(--display); overflow: hidde
 
 @media (max-width: 48rem) {
   #welcome { grid-template-columns: 1fr; grid-template-rows: 30vh 1fr; }
-  .cover svg { mask-image: linear-gradient(#000 25%, transparent 65%); }
+  .cover .art { mask-image: linear-gradient(#000 25%, transparent 65%); }
   .cover p { left: 1.25rem; right: 1.25rem; bottom: 1.25rem; }
   #login { align-self: start; }
-  #login h1 { margin-top: 1rem; }
+  #login h1 { margin-top: 1rem; font-size: 2.25rem; }
   #chat { grid-template-columns: minmax(0, 1fr); }
   #sidebar:not(:popover-open) { display: none; }
   #sidebar { position: fixed; inset: 0 auto 0 0; width: min(19rem, 86vw); height: 100dvh; max-height: none; box-shadow: 0 0 40px rgb(0 0 0 / .35); }
   #sidebar::backdrop { background: rgb(20 8 11 / .5); }
   #menu { display: grid; margin-left: -.5rem; }
-  header { padding: .6rem 1rem; }
+  header { min-height: 4rem; padding: .5rem 1rem; }
+  header h1 { font-size: 1.5rem; }
   #messages { padding: .75rem 1rem; }
   #messages .line { gap: .5rem; }
   .sent { font-size: 0; }
   .sent::before { margin: 0; font-size: .8125rem; }
   .dock { padding: .5rem .75rem 1.25rem; }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .cover .near path { stroke-dasharray: 1; animation: grow 1.8s ease-out both; }
+  .icon, .small, .primary, .quiet, .lists a, .stamp { transition: background-color .15s, color .15s; }
+}
+@keyframes grow { from { stroke-dashoffset: 1; } }
 @media (prefers-reduced-motion: reduce) { #messages li.new { animation: none; } }
 "##
 
@@ -397,10 +442,15 @@ function slug(text) {
     .replace(/[^a-z0-9]+/g, '-').slice(0, 32).replace(/^-+|-+$/g, '');
 }
 
-function paintAvatar(node, name) {
+// Each name always gets the same color.
+function hueOf(name) {
   let sum = 0;
   for (const c of name) sum = (sum * 31 + c.codePointAt(0)) % 9973;
-  node.className = 'avatar hue-' + (sum % 8);
+  return 'hue-' + (sum % 8);
+}
+
+function paintAvatar(node, name) {
+  node.className = 'avatar ' + hueOf(name);
   node.textContent = [...name][0].toUpperCase();
 }
 
@@ -559,7 +609,7 @@ function render(message, before, live) {
   const sent = new Date(message.sent_at);
   const newDay = !before || new Date(before.sent_at).toDateString() !== sent.toDateString();
   const grouped = !newDay && before.author === message.author && message.sent_at - before.sent_at < GROUP_MS;
-  const item = make('li', grouped ? 'next' : 'first');
+  const item = make('li', (grouped ? 'next ' : 'first ') + hueOf(message.author));
   item.classList.toggle('mine', message.author === me);
   item.classList.toggle('new', live);
   if (!grouped) {
@@ -902,6 +952,9 @@ function enter() {
   $('members-dialog').close();
   const name = isPrivate() ? room.slice(1) : '#' + room;
   $('title').textContent = isPrivate() ? name : room;
+  $('title').className = isPrivate() ? '' : 'room';
+  if (isPrivate()) paintAvatar($('title-avatar'), name);
+  $('title-avatar').hidden = !isPrivate();
   $('body').placeholder = 'Message ' + name;
   document.title = name + ' · Bloodline';
   $('empty-text').textContent = isPrivate() ? 'Only you and ' + name + ' are in this conversation.' : 'Say something and start this room’s line.';
