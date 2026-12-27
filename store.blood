@@ -15,6 +15,7 @@ pub struct Message {
     pub id: i64,
     pub room: str,
     pub author: str,
+    /// Empty when the author deleted the message: posting refuses empty ones.
     pub body: str,
     /// Milliseconds since the Unix epoch.
     pub sent_at: i64,
@@ -133,4 +134,10 @@ pub fn before(room: str, id: i64) -> Vec<Message> needs { sql.Db } fails { sql.E
     let page = sql"SELECT id, room, author, body, sent_at FROM messages WHERE room = $room AND id < $id ORDER BY id DESC LIMIT $PAGE_SIZE".query_as<Message>()?
     page.reverse()
     page
+}
+
+/// Erases the text of a message by `author`, keeping its place in `room`.
+/// False when there's no such message, or it was already deleted.
+pub fn erase(room: str, id: i64, author: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"UPDATE messages SET body = '' WHERE id = $id AND room = $room AND author = $author AND body <> ''".exec()? > 0
 }

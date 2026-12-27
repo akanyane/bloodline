@@ -22,6 +22,7 @@ const MARK_READ: u32 = 17
 const BLOCK: u32 = 18
 const UNBLOCK: u32 = 19
 const TYPING: u32 = 20
+const DELETE_MESSAGE: u32 = 21
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -41,9 +42,9 @@ pub struct Credentials {
     pub password: str,
 }
 
-/// How far a browser has read a private conversation.
+/// A message: the last one read in a private conversation, or one that was deleted.
 @derive(Copy, std.Json)
-pub struct ReadMark {
+pub struct MessageRef {
     pub id: i64,
 }
 
@@ -132,6 +133,16 @@ priv fn post_message(req: http.Request, room: str, author: str) -> http.Response
         let saved = bloodline.store.add(room, author, body, now_ms())?
         let _ = http.SseHub.publish(room, http.SseFrame { event: "message", id: "${saved.id}", data: std.json.encode(saved) })
         http.Response.json(201, saved)
+    } catch { e => database_error(e) }
+}
+
+/// Only the author can delete a message. Every page showing the room hears about it.
+priv fn delete_message(room: str, id_text: str, author: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let id = std.num.parse_i64(id_text) catch { std.Malformed { .. } | std.Overflow { .. } => return refuse(400, "expected a message id") }
+    try {
+        if !bloodline.store.erase(room, id, author)? { return http.Response.error_json(404, "no_message", "you have no such message here") }
+        let _ = http.SseHub.publish(room, http.SseFrame { event: "deleted", data: std.json.encode(MessageRef { id }) })
+        http.Response.no_content()
     } catch { e => database_error(e) }
 }
 
@@ -296,7 +307,7 @@ priv fn remove_friend(me: str, name: str, listeners: std.sync.Shared<std.sync.Mu
 }
 
 priv fn mark_read(req: http.Request, me: str, friend: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
-    let mark = try { req.json<ReadMark>()? } catch { http.Answered { .. } => return refuse(422, "expected id") }
+    let mark = try { req.json<MessageRef>()? } catch { http.Answered { .. } => return refuse(422, "expected id") }
     try {
         if bloodline.friends.mark_read(me, bloodline.friends.room_of(me, friend), mark.id)? {
             refresh_friends(me)
@@ -340,6 +351,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Get, "/api/rooms", ROOMS)?
         b.add(.Get, "/api/rooms/{room}/messages", HISTORY)?
         b.add(.Post, "/api/rooms/{room}/messages", POST_MESSAGE)?
+        b.add(.Delete, "/api/rooms/{room}/messages/{id}", DELETE_MESSAGE)?
         b.add(.Post, "/api/rooms/{room}/read", MARK_READ)?
         b.add(.Post, "/api/rooms/{room}/typing", TYPING)?
         b.add_stream(.Get, "/api/rooms/{room}/events", EVENTS)?
@@ -382,6 +394,12 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         }
         if meta.route_id == POST_MESSAGE && is_private { return .Reply(post_private(req, name, friend)) }
         let room = if is_private { bloodline.friends.room_of(name, friend) } else { target.clone() }
+        if meta.route_id == DELETE_MESSAGE {
+            let answer = delete_message(room, req.param(1) ?? "", name)
+            // The friend's unread count may have changed.
+            if is_private { refresh_friends(friend) }
+            return .Reply(answer)
+        }
         if meta.route_id == TYPING {
             return .Reply(if is_private { show_typing(name, room) } else { http.Response.status_json(404) })
         }

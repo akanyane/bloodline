@@ -135,7 +135,7 @@ pub fn list(me: str, online: Vec<str>) -> Vec<Friend> needs { sql.Db } fails { s
         if link.state == "friend" {
             let room = room_of(me, link.name)
             let mine = last_read(me, room)?
-            unread = sql"SELECT count(*) FROM messages WHERE room = $room AND id > $mine AND author <> $me".scalar<i64>()?
+            unread = sql"SELECT count(*) FROM messages WHERE room = $room AND id > $mine AND author <> $me AND body <> ''".scalar<i64>()?
             seen = last_read(link.name, room)?
         }
         friends.push(Friend { name: link.name.clone(), state: link.state.clone(), unread, seen, online: link.state == "friend" && online.contains(link.name) })

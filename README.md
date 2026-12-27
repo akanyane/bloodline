@@ -62,6 +62,10 @@ It prints a new random password and ends the account's sessions. If the server i
 - Removing a friend closes the conversation for both. The messages stay in the database and come back if you become friends again.
 - Blocking someone also removes them as a friend and refuses their requests until you unblock them. They aren't told, but they'll see that they can't add you.
 
+## Deleting messages
+
+Press the time beside one of your messages, then **Delete**. Everyone sees "Message deleted" in its place. The text is cleared from the message, but backups of the database still have it, and traces can stay in the database file until SQLite reuses the space.
+
 ## Releases
 
 [Release Please](https://github.com/googleapis/release-please) keeps a release pull request open with the next version and changelog. Merging it tags the version and publishes a GitHub release.
