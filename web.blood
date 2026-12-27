@@ -23,6 +23,10 @@ const BLOCK: u32 = 18
 const UNBLOCK: u32 = 19
 const TYPING: u32 = 20
 const DELETE_MESSAGE: u32 = 21
+const CREATE_ROOM: u32 = 22
+const MEMBERS: u32 = 23
+const ADD_MEMBER: u32 = 24
+const REMOVE_MEMBER: u32 = 25
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -48,7 +52,14 @@ pub struct MessageRef {
     pub id: i64,
 }
 
-/// Who is logged in, or who to add or block.
+/// The people in a private room.
+@derive(std.Json, Eq, Show)
+pub struct Members {
+    pub owner: str,
+    pub names: Vec<str>,
+}
+
+/// Who is logged in, or the person or private room a request is about.
 @derive(std.Json, Eq, Show)
 pub struct Me {
     pub name: str,
@@ -75,7 +86,7 @@ priv struct Listener {
 }
 
 /// Stops the streams `ended` picks, so they get no more messages. The browser is told why with
-/// `event`: `logout` or `unfriended`.
+/// `event`: `logout`, `unfriended` or `removed` (from a private room).
 priv fn cut_streams(listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>, event: str, ended: Listener -> bool) needs { http.SseHub } {
     let conns = std.sync.Shared.with_mutex(listeners, { mut open =>
         let cut: Vec<http.ConnId> = []
@@ -98,8 +109,8 @@ priv fn database_error(e: sql.Error) -> http.Response needs { std.sys.Stdio } {
     http.Response.status_json(500)
 }
 
-priv fn list_rooms() -> http.Response needs { sql.Db, std.sys.Stdio } {
-    try { http.Response.json(200, bloodline.store.rooms()?) } catch { e => database_error(e) }
+priv fn list_rooms(me: str) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    try { http.Response.json(200, bloodline.rooms.list(me)?) } catch { e => database_error(e) }
 }
 
 /// The newest page, or the one next to a message with `?after=ID` or `?before=ID`.
@@ -326,6 +337,73 @@ priv fn post_private(req: http.Request, me: str, friend: str) -> http.Response n
     answer
 }
 
+/// Tells every open page of `names` to load its rooms and their members again.
+priv fn refresh_rooms(names: Vec<str>) needs { http.SseHub } {
+    for name in names { let _ = http.SseHub.publish(user_topic(name), http.SseFrame { event: "rooms", data: "{}" }) }
+}
+
+priv fn room_error(e: bloodline.rooms.Error) -> http.Response {
+    match e {
+        .NameTaken => http.Response.error_json(409, "room_taken", "a room has that name"),
+        .NotOwner => http.Response.error_json(403, "not_owner", "only the owner can do that"),
+        .NotFriends => http.Response.error_json(403, "not_friends", "you can only add friends"),
+    }
+}
+
+priv fn create_room(req: http.Request, me: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let given = try { req.json<Me>()? } catch { http.Answered { .. } => return refuse(422, "expected name") }
+    if !is_room_name(given.name) { return refuse(422, "room names use a-z, 0-9 and hyphens") }
+    try {
+        bloodline.rooms.create(given.name, me)?
+        // Someone may already be waiting in the empty open room of that name.
+        cut_streams(listeners, "removed", { l => l.room == given.name && l.user != me })
+        refresh_rooms([me.clone()])
+        http.Response.no_content()
+    } catch {
+        bloodline.rooms.Error.NameTaken => room_error(.NameTaken),
+        bloodline.rooms.Error.NotOwner => room_error(.NotOwner),
+        bloodline.rooms.Error.NotFriends => room_error(.NotFriends),
+        e => database_error(e),
+    }
+}
+
+priv fn list_members(room: str) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    try {
+        let .Some(owner) = bloodline.rooms.owner_of(room)? else { return http.Response.error_json(404, "open_room", "that room is open to everyone") }
+        http.Response.json(200, Members { owner, names: bloodline.rooms.members(room)? })
+    } catch { e => database_error(e) }
+}
+
+priv fn add_member(req: http.Request, room: str, me: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let given = try { req.json<Me>()? } catch { http.Answered { .. } => return refuse(422, "expected name") }
+    try {
+        bloodline.rooms.add_member(room, me, given.name)?
+        refresh_rooms(bloodline.rooms.members(room)?)
+        http.Response.no_content()
+    } catch {
+        bloodline.rooms.Error.NameTaken => room_error(.NameTaken),
+        bloodline.rooms.Error.NotOwner => room_error(.NotOwner),
+        bloodline.rooms.Error.NotFriends => room_error(.NotFriends),
+        e => database_error(e),
+    }
+}
+
+priv fn remove_member(room: str, me: str, user: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    try {
+        if bloodline.rooms.owner_of(room)?.is_none() { return http.Response.error_json(404, "open_room", "that room is open to everyone") }
+        bloodline.rooms.remove_member(room, me, user)?
+        refresh_rooms([user.clone()])
+        refresh_rooms(bloodline.rooms.members(room)?)
+        cut_streams(listeners, "removed", { l => l.room == room && l.user == user })
+        http.Response.no_content()
+    } catch {
+        bloodline.rooms.Error.NameTaken => room_error(.NameTaken),
+        bloodline.rooms.Error.NotOwner => room_error(.NotOwner),
+        bloodline.rooms.Error.NotFriends => room_error(.NotFriends),
+        e => database_error(e),
+    }
+}
+
 priv fn asset(media: str, text: str) -> http.Outcome {
     .Reply(http.Response.text(200, text.clone()).with_content_type(media).with_header("Cache-Control", "no-cache"))
 }
@@ -349,6 +427,10 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Post, "/api/blocks", BLOCK)?
         b.add(.Delete, "/api/blocks/{name}", UNBLOCK)?
         b.add(.Get, "/api/rooms", ROOMS)?
+        b.add(.Post, "/api/rooms", CREATE_ROOM)?
+        b.add(.Get, "/api/rooms/{room}/members", MEMBERS)?
+        b.add(.Post, "/api/rooms/{room}/members", ADD_MEMBER)?
+        b.add(.Delete, "/api/rooms/{room}/members/{name}", REMOVE_MEMBER)?
         b.add(.Get, "/api/rooms/{room}/messages", HISTORY)?
         b.add(.Post, "/api/rooms/{room}/messages", POST_MESSAGE)?
         b.add(.Delete, "/api/rooms/{room}/messages/{id}", DELETE_MESSAGE)?
@@ -373,7 +455,8 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         let .Some(name) = user else { return .Reply(http.Response.error_json(401, "login_required", "log in first")) }
         if meta.route_id == CHANGE_PASSWORD { return .Reply(change_password(req, name, token ?? "", cost, listeners)) }
         if meta.route_id == ME { return .Reply(http.Response.json(200, Me { name })) }
-        if meta.route_id == ROOMS { return .Reply(list_rooms()) }
+        if meta.route_id == ROOMS { return .Reply(list_rooms(name)) }
+        if meta.route_id == CREATE_ROOM { return .Reply(create_room(req, name, listeners)) }
         if meta.route_id == FRIENDS { return .Reply(list_friends(name, listeners)) }
         if meta.route_id == ADD_FRIEND { return .Reply(add_friend(req, name)) }
         if meta.route_id == BLOCK { return .Reply(block(req, name, listeners)) }
@@ -388,7 +471,13 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
             if !allowed { return .Reply(http.Response.error_json(403, "not_friends", "you aren't friends")) }
         } else if !is_room_name(target) {
             return .Reply(refuse(400, "room names use a-z, 0-9 and hyphens"))
+        } else {
+            let allowed = try { bloodline.rooms.may_enter(target, name)? } catch { e => return .Reply(database_error(e)) }
+            if !allowed { return .Reply(http.Response.error_json(403, "private_room", "that room is private")) }
         }
+        if meta.route_id == MEMBERS { return .Reply(list_members(target)) }
+        if meta.route_id == ADD_MEMBER { return .Reply(add_member(req, target, name)) }
+        if meta.route_id == REMOVE_MEMBER { return .Reply(remove_member(target, name, req.param(1) ?? "", listeners)) }
         if meta.route_id == MARK_READ {
             return .Reply(if is_private { mark_read(req, name, friend) } else { http.Response.status_json(404) })
         }

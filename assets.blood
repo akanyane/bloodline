@@ -65,7 +65,9 @@ pub const PAGE: str = r##"<!doctype html>
         <button class="icon" aria-label="Go to room">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
+        <label class="check"><input id="room-private" type="checkbox"> Private, for people I invite</label>
       </form>
+      <p id="room-note" class="note" role="status" hidden></p>
       <h2 id="friends-title">Friends</h2>
       <ul id="friends" aria-labelledby="friends-title"></ul>
       <form id="new-friend" class="quick">
@@ -94,6 +96,9 @@ pub const PAGE: str = r##"<!doctype html>
       </button>
       <h1 id="title"></h1>
       <span id="presence"></span>
+      <button id="open-members" type="button" class="icon" aria-label="Members" title="Members" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 0 1 0 8M18 14c3 .6 4 3 4 6"/></svg>
+      </button>
       <button id="unfriend" type="button" class="icon" aria-label="Remove friend" title="Remove friend" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-4 3-6 7-6s7 2 7 6M16 11h6"/></svg>
       </button>
@@ -123,6 +128,21 @@ pub const PAGE: str = r##"<!doctype html>
     </div>
   </main>
 </div>
+
+<dialog id="members-dialog" aria-labelledby="members-title">
+  <h2 id="members-title">Members</h2>
+  <ul id="members" class="people"></ul>
+  <div id="invite">
+    <h3>Add a friend</h3>
+    <p>They can read everything already said here.</p>
+    <ul id="invitable" class="people"></ul>
+  </div>
+  <p id="members-error" class="error" role="alert" hidden></p>
+  <div class="actions">
+    <button id="leave-room" type="button" class="quiet">Leave room</button>
+    <button id="members-close" type="button" class="primary">Done</button>
+  </div>
+</dialog>
 
 <dialog id="password-dialog" aria-labelledby="password-title">
   <form id="password-form">
@@ -237,8 +257,19 @@ dialog .error, #password-done { margin-top: 1rem; }
 .choices { display: flex; gap: .35rem; width: 100%; }
 .choices .small { flex: 1; padding-inline: .25rem; }
 .count { min-width: 1.4rem; padding: 0 .4rem; border-radius: 1rem; background: var(--button); color: #fff; font-size: .8125rem; font-weight: 600; text-align: center; }
-.quick { display: flex; gap: .25rem; padding: .5rem 2px 0; }
+.quick { display: flex; flex-wrap: wrap; gap: .25rem; padding: .5rem 2px 0; }
 .quick input { flex: 1; min-width: 0; font-size: .9375rem; }
+#rooms a.locked::before { content: none; }
+#rooms svg { flex: none; width: 1rem; height: 1rem; margin-left: -.15rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; opacity: .7; }
+.quick .check { display: flex; align-items: center; gap: .5rem; width: 100%; margin: .15rem 0 0; padding: .25rem .2rem; font-size: .875rem; font-weight: 400; color: var(--muted); }
+.quick .check input { flex: none; width: 1rem; height: 1rem; margin: 0; accent-color: var(--button); }
+.people { list-style: none; margin: .75rem 0 0; padding: 0; max-height: 14rem; overflow-y: auto; }
+.people li { display: flex; align-items: center; gap: .65rem; padding: .35rem 2px; }
+.people .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.people .avatar { width: 1.75rem; height: 1.75rem; font-size: .8125rem; }
+.people small { color: var(--muted); font-size: .875rem; }
+dialog h3 { margin: 1.25rem 0 0; font-size: 1rem; }
+#invite p { color: var(--muted); font-size: .9375rem; }
 .note { padding: .4rem .75rem; color: var(--muted); font-size: .875rem; }
 .account { display: flex; align-items: center; gap: .65rem; padding: .75rem 0 0 .25rem; border-top: 1px solid var(--line); }
 .account strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -339,6 +370,12 @@ let lastMessage = null;
 let loadingOlder = false;
 // Ids deleted while this room is open, for copies that were already on their way.
 let erased = new Set();
+let rooms = [];
+let roomsAsked = 0;
+// Shown after leaving a conversation that closed.
+let notice = '';
+// The room being left on purpose.
+let leaving = '';
 let friends = [];
 let friendsAsked = 0;
 let presenceTimer = 0;
@@ -581,15 +618,122 @@ async function loadOlder() {
   }
 }
 
+function lockIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Private');
+  path.setAttribute('d', 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4');
+  svg.append(path);
+  return svg;
+}
+
 async function loadRooms() {
-  const rooms = (await getJson('/api/rooms')).map((r) => r.name);
-  if (!isPrivate() && !rooms.includes(room)) rooms.push(room);
-  $('rooms').replaceChildren(...rooms.map((name) => {
-    const link = make('a', '', name);
-    link.href = '#' + name;
-    if (name === room) link.setAttribute('aria-current', 'page');
+  const asked = ++roomsAsked;
+  const list = await getJson('/api/rooms');
+  if (asked !== roomsAsked || !me) return;
+  rooms = list;
+  const shown = isPrivate() || list.some((r) => r.name === room) ? list : [...list, { name: room, owner: '' }];
+  $('rooms').replaceChildren(...shown.map((r) => {
+    const link = make('a', r.owner ? 'locked' : '');
+    link.href = '#' + r.name;
+    if (r.owner) link.append(lockIcon());
+    link.append(r.name);
+    if (r.name === room) link.setAttribute('aria-current', 'page');
     return link;
   }));
+  showPresence();
+  if ($('members-dialog').open) await loadMembers();
+}
+
+// The private room that's open, if one is.
+function lockedRoom() {
+  return rooms.find((r) => r.name === room && r.owner);
+}
+
+function person(name, ...extras) {
+  const item = make('li');
+  const avatar = make('span');
+  paintAvatar(avatar, name);
+  avatar.setAttribute('aria-hidden', 'true');
+  item.append(avatar, make('span', 'who', name), ...extras);
+  return item;
+}
+
+async function loadMembers() {
+  const id = visit;
+  const { owner, names } = await getJson('/api/rooms/' + room + '/members');
+  if (id !== visit) return;
+  const mine = owner === me;
+  $('members').replaceChildren(...names.map((name) => {
+    if (name === owner) return person(name, make('small', '', 'Owner'));
+    return mine ? person(name, smallButton('Remove', name, () => removeMember(name))) : person(name);
+  }));
+  const others = friends.filter((f) => f.state === 'friend' && !names.includes(f.name));
+  $('invite').hidden = !mine || !others.length;
+  $('invitable').replaceChildren(...others.map((f) => person(f.name, smallButton('Add', f.name, () => addMember(f.name)))));
+  $('leave-room').dataset.last = names.length === 1 ? 'yes' : '';
+}
+
+async function changeMembers(url, options) {
+  showText('members-error', '');
+  const id = visit;
+  try {
+    const res = await fetch(url, options);
+    if (res.status === 401) { showLogin(); return; }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (id === visit && $('members-dialog').open) await loadMembers();
+  } catch {
+    if (id === visit) showText('members-error', 'Couldn’t do that. Try again.');
+  }
+}
+
+function addMember(name) {
+  const options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) };
+  return changeMembers('/api/rooms/' + room + '/members', options);
+}
+
+function removeMember(name) {
+  if (confirm('Remove ' + name + ' from #' + room + '?')) changeMembers('/api/rooms/' + room + '/members/' + name, { method: 'DELETE' });
+}
+
+async function leaveRoom() {
+  const last = $('leave-room').dataset.last;
+  const question = last ? 'You’re the last one here. Leaving deletes #' + room + ' and all its messages. Leave?' : 'Leave #' + room + '? You’ll need an invitation to come back.';
+  if (!confirm(question)) return;
+  const name = room;
+  leaving = name;
+  try {
+    const res = await fetch('/api/rooms/' + name + '/members/' + me, { method: 'DELETE' });
+    if (res.status === 401) { showLogin(); return; }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    // The server's own notice may have closed the room already.
+    if (room === name) goToGeneral(closedText());
+  } catch {
+    if (room === name) showText('members-error', 'Couldn’t leave the room. Try again.');
+  } finally {
+    leaving = '';
+  }
+}
+
+function closedText() {
+  if (isPrivate()) return 'You and ' + room.slice(1) + ' aren’t friends.';
+  return leaving === room ? 'You left #' + room + '.' : '#' + room + ' is private, and you’re not a member.';
+}
+
+function goToGeneral(text) {
+  notice = text;
+  if (room === 'general') enter(); else location.hash = 'general';
+}
+
+// Leaves a conversation the server no longer lets this account read.
+async function checkAccess() {
+  const id = visit;
+  const res = await fetch('/api/rooms/' + room + '/messages');
+  if (id !== visit) return;
+  if (res.status === 401) showLogin();
+  if (res.status === 403) goToGeneral(closedText());
 }
 
 function smallButton(text, name, action) {
@@ -656,7 +800,9 @@ async function loadFriends() {
 
 function showPresence() {
   const friend = isPrivate() && friends.find((f) => '@' + f.name === room);
-  $('presence').textContent = !friend ? '' : friend.online ? 'Online' : 'Offline';
+  const status = friend && (friend.online ? 'Online' : 'Offline');
+  $('presence').textContent = status || (lockedRoom() ? 'Private' : '');
+  $('open-members').hidden = !lockedRoom();
 }
 
 // Changing rooms reopens the stream, so a friend can look offline for a moment. Waiting hides that.
@@ -700,7 +846,6 @@ async function sendName(url, name) {
     if (res.status === 401) { showLogin(); return false; }
     if (res.ok) {
       await loadFriends();
-      leaveIfNotFriends();
       return true;
     }
     const code = (await res.json()).code;
@@ -721,17 +866,9 @@ async function drop(url, name) {
     if (res.status === 401) { showLogin(); return; }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     await loadFriends();
-    leaveIfNotFriends();
   } catch {
     showText('friend-note', 'Couldn’t do that. Try again.');
   }
-}
-
-function leaveIfNotFriends() {
-  if (!isPrivate() || friends.some((f) => f.state === 'friend' && '@' + f.name === room)) return;
-  const name = room.slice(1);
-  location.hash = 'general';
-  showText('friend-note', 'You and ' + name + ' aren’t friends.');
 }
 
 // Runs once the stream is open, so nothing sent in between is lost.
@@ -760,7 +897,9 @@ function enter() {
   const id = ++visit;
   stream?.close();
   clearMessages();
-  showText('error', '');
+  showText('error', notice);
+  notice = '';
+  $('members-dialog').close();
   const name = isPrivate() ? room.slice(1) : '#' + room;
   $('title').textContent = isPrivate() ? name : room;
   $('body').placeholder = 'Message ' + name;
@@ -812,7 +951,10 @@ function enter() {
   });
   source.addEventListener('presence', presenceChanged);
   source.addEventListener('friends', () => loadFriends().catch(() => {}));
-  source.addEventListener('unfriended', () => loadFriends().then(leaveIfNotFriends).catch(() => {}));
+  // The server stopped this stream, so the conversation can't stay open.
+  source.addEventListener('unfriended', () => { if (id === visit) goToGeneral(closedText()); });
+  source.addEventListener('removed', () => { if (id === visit) goToGeneral(closedText()); });
+  source.addEventListener('rooms', () => loadRooms().catch(() => {}));
   // This session ended elsewhere: asking who is logged in shows the login.
   source.addEventListener('logout', () => getJson('/api/me').catch(() => {}));
   source.onerror = () => {
@@ -820,8 +962,8 @@ function enter() {
     ready = false;
     setStatus('wait', 'Reconnecting');
     if (source.readyState === EventSource.CLOSED) {
-      // Shows the login if the session ended; otherwise tries again soon.
-      getJson('/api/me').then(loadFriends).then(leaveIfNotFriends).catch(() => {});
+      // Shows the login or leaves the room if access ended; otherwise tries again soon.
+      checkAccess().catch(() => {});
       retry();
     }
   };
@@ -853,6 +995,11 @@ function setCreating(value) {
 
 function showLogin() {
   $('password-dialog').close();
+  $('members-dialog').close();
+  notice = '';
+  rooms = [];
+  $('rooms').replaceChildren();
+  showText('room-note', '');
   visit += 1;
   stream?.close();
   me = '';
@@ -970,14 +1117,39 @@ window.addEventListener('storage', (event) => {
 
 // Forms and navigation
 
-$('new-room').addEventListener('submit', (event) => {
+$('new-room').addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = slug($('room-name').value);
+  showText('room-note', '');
   if (!name) return;
+  if ($('room-private').checked) {
+    try {
+      const res = await post('/api/rooms', { name });
+      if (res.status === 401) { showLogin(); return; }
+      if (res.status === 409) { showText('room-note', 'A room called ' + name + ' already exists.'); return; }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+    } catch {
+      showText('room-note', 'Couldn’t create the room. Try again.');
+      return;
+    }
+  }
   $('room-name').value = '';
-  location.hash = name;
+  $('room-private').checked = false;
+  if (room === name) enter(); else location.hash = name;
   $('body').focus();
 });
+
+$('open-members').addEventListener('click', async () => {
+  showText('members-error', '');
+  try {
+    await loadMembers();
+    $('members-dialog').showModal();
+  } catch {
+    showText('error', 'Couldn’t load the members. Try again.');
+  }
+});
+$('members-close').addEventListener('click', () => $('members-dialog').close());
+$('leave-room').addEventListener('click', leaveRoom);
 
 $('new-friend').addEventListener('submit', async (event) => {
   event.preventDefault();

@@ -369,6 +369,92 @@ test "a deleted private message is no longer unread" {
     }
 }
 
+priv fn rooms_of(server: http.TestServer, cookie: str) -> Vec<str> needs { http.Exchange } fails { std.json.Bad, std.Malformed } {
+    let names: Vec<str> = []
+    for r in std.json.decode<Vec<bloodline.rooms.Room>>(std.bytes.to_str(read(server, "/api/rooms", cookie).body)?)? { names.push(r.name.clone()) }
+    names
+}
+
+test "private rooms are for members only" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let caio = cookie_of(send(server, "/api/register", "", credentials("caio", PASSWORD)))
+        let hi = "{\"body\":\"hi\"}"
+        let den = "{\"name\":\"den\"}"
+        assert send(server, "/api/friends", ana, "{\"name\":\"bia\"}").status == 204
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+
+        assert send(server, "/api/rooms", "", den).status == 401
+        assert send(server, "/api/rooms", ana, "{\"name\":\"@bia\"}").status == 422
+        assert send(server, "/api/rooms", ana, "{\"name\":\"general\"}").status == 409
+        assert send(server, "/api/rooms", ana, den).status == 204
+        assert send(server, "/api/rooms", bia, den).status == 409
+        let saved = std.json.decode<bloodline.store.Message>(std.bytes.to_str(send(server, "/api/rooms/den/messages", ana, hi).body)?)?
+        assert rooms_of(server, ana)? == ["den", "general"]
+
+        assert rooms_of(server, bia)? == ["general"]
+        assert read(server, "/api/rooms/den/messages", bia).status == 403
+        assert read(server, "/api/rooms/den/events", bia).status == 403
+        assert read(server, "/api/rooms/den/members", bia).status == 403
+        assert send(server, "/api/rooms/den/messages", bia, hi).status == 403
+        assert send(server, "/api/rooms/den/members", bia, "{\"name\":\"bia\"}").status == 403
+        assert remove(server, "/api/rooms/den/members/ana", bia) == 403
+        assert remove(server, "/api/rooms/den/messages/${saved.id}", bia) == 403
+
+        // Only friends can be added, and only by the owner.
+        assert send(server, "/api/rooms/den/members", ana, "{\"name\":\"caio\"}").status == 403
+        assert send(server, "/api/rooms/den/members", ana, "{\"name\":\"bia\"}").status == 204
+        assert send(server, "/api/rooms/den/members", ana, "{\"name\":\"bia\"}").status == 204
+        assert read(server, "/api/rooms/den/messages", bia).status == 200
+        assert std.json.decode<Members>(std.bytes.to_str(read(server, "/api/rooms/den/members", bia).body)?)? == Members { owner: "ana", names: ["ana", "bia"] }
+        assert remove(server, "/api/rooms/den/members/ana", bia) == 403
+        assert read(server, "/api/rooms/den/messages", caio).status == 403
+
+        assert remove(server, "/api/rooms/den/members/bia", ana) == 204
+        assert read(server, "/api/rooms/den/messages", bia).status == 403
+        assert read(server, "/api/rooms/general/members", ana).status == 404
+        assert remove(server, "/api/rooms/general/members/ana", ana) == 404
+    }
+}
+
+test "a private room outlives its owner, but not its last member" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        assert send(server, "/api/friends", ana, "{\"name\":\"bia\"}").status == 204
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+        assert send(server, "/api/rooms", ana, "{\"name\":\"den\"}").status == 204
+        assert send(server, "/api/rooms/den/members", ana, "{\"name\":\"bia\"}").status == 204
+        assert send(server, "/api/rooms/den/messages", ana, "{\"body\":\"hi\"}").status == 201
+
+        assert remove(server, "/api/rooms/den/members/ana", ana) == 204
+        assert bloodline.rooms.owner_of("den")? == .Some("bia")
+        assert bloodline.store.latest("den")?.len() == 1
+        assert remove(server, "/api/rooms/den/members/bia", bia) == 204
+        assert bloodline.store.latest("den")?.is_empty()
+        assert rooms_of(server, ana)? == ["general"]
+        assert send(server, "/api/rooms", bia, "{\"name\":\"den\"}").status == 204
+    }
+}
+
+test "making a room private cuts off whoever was already there" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        assert read(server, "/api/rooms/den/events", bia).status == 200
+        assert http.SseHub.subscriber_count("den") == 1
+        assert send(server, "/api/rooms", ana, "{\"name\":\"den\"}").status == 204
+        assert http.SseHub.subscriber_count("den") == 0
+    }
+}
+
 test "history pages both ways and shows the newest page first" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         bloodline.store.migrate()?
