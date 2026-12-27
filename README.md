@@ -30,7 +30,8 @@ Use `127.0.0.1` rather than `localhost`. Browsers send `localhost` the cookies o
 | `main.blood` | Settings and server start |
 | `web.blood` | HTTP routes and live events (SSE) |
 | `auth.blood` | Accounts, passwords and sessions |
-| `store.blood` | Tables, rooms and messages |
+| `store.blood` | Tables and messages |
+| `rooms.blood` | Open and private rooms |
 | `friends.blood` | Friend requests and private conversations |
 | `assets.blood` | The page's HTML, CSS and JavaScript |
 | `web_tests.blood` | Tests |
@@ -54,6 +55,14 @@ If someone forgets their password, run this on the server, with the same `BLOODL
 
 It prints a new random password and ends the account's sessions. If the server is running, pages that are already open keep getting messages until they reconnect; restart the server to cut them off.
 
+## Rooms
+
+- Open rooms are for everyone with an account. Joining a name that doesn't exist creates one with the first message.
+- Private rooms show up only for their members. Whoever creates one is its owner, and can add friends and remove people.
+- New members can read everything already said in the room.
+- If the owner leaves, whoever joined next takes over. When the last member leaves, the room and its messages are deleted.
+- An open room can't become private, or the other way around.
+
 ## Friends
 
 - Add someone by username. Once they accept, you can talk in private.
@@ -76,7 +85,8 @@ On GitHub, first turn on **Settings > Actions > General > Allow GitHub Actions t
 
 ## Limits
 
-- Anyone who can reach the server can create an account and read every room, but not private conversations.
+- Anyone who can reach the server can create an account and read every open room, but not private rooms or conversations between friends.
+- Trying to create a room with a private room's name tells you that the name is taken.
 - Private messages aren't encrypted: whoever has the database file can read them.
 - Blocking someone doesn't hide their messages in rooms.
 - Accounts have no email address, so only someone with access to the server can reset a forgotten password.

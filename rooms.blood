@@ -1,0 +1,90 @@
+/// Rooms: open ones, which anyone can enter, and private ones, which only members can.
+namespace bloodline.rooms
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    NameTaken,
+    /// Only the owner may do this.
+    NotOwner,
+    /// The owner can only add friends.
+    NotFriends,
+}
+
+@derive(sql.Row, std.Json, Eq, Show)
+pub struct Room {
+    pub name: str,
+    /// Who runs a private room. Empty for open rooms.
+    pub owner: str,
+    pub messages: i64,
+}
+
+@derive(sql.Row)
+priv struct Name {
+    name: str,
+}
+
+/// The open rooms and the private ones `user` belongs to. Conversations between friends start
+/// with `@` and stay out.
+pub fn list(user: str) -> Vec<Room> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT r.name AS name, coalesce(p.owner, '') AS owner, (SELECT count(*) FROM messages m WHERE m.room = r.name) AS messages FROM rooms r LEFT JOIN private_rooms p ON p.room = r.name WHERE r.name NOT LIKE '@%' AND (p.room IS NULL OR r.name IN (SELECT room FROM members WHERE user = $user)) ORDER BY r.name".query_as<Room>()?
+}
+
+/// The owner of a private room, or `None` for an open one.
+pub fn owner_of(room: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let found = sql"SELECT owner AS name FROM private_rooms WHERE room = $room".query_opt<Name>()?
+    match found {
+        .Some(n) => .Some(n.name.clone()),
+        .None => .None,
+    }
+}
+
+priv fn is_member(room: str, user: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM members WHERE room = $room AND user = $user".scalar<i64>()? > 0
+}
+
+pub fn may_enter(room: str, user: str) -> bool needs { sql.Db } fails { sql.Error } {
+    owner_of(room)?.is_none() || is_member(room, user)?
+}
+
+/// Members in the order they joined.
+pub fn members(room: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let names: Vec<str> = []
+    for n in sql"SELECT user AS name FROM members WHERE room = $room ORDER BY id".query_as<Name>()? { names.push(n.name.clone()) }
+    names
+}
+
+/// Creates a private room. An existing room can't be made private: others may already use it.
+pub fn create(room: str, owner: str) needs { sql.Db } fails { sql.Error, Error } {
+    if sql"SELECT count(*) FROM rooms WHERE name = $room".scalar<i64>()? > 0 { fail Error.NameTaken }
+    sql.tx_write(|mut tx: sql.Tx| {
+        let _ = tx.exec(sql"INSERT INTO rooms(name) VALUES($room)")?
+        let _ = tx.exec(sql"INSERT INTO private_rooms(room, owner) VALUES($room, $owner)")?
+        let _ = tx.exec(sql"INSERT INTO members(room, user) VALUES($room, $owner)")?
+    })?
+}
+
+/// Adds a friend of the owner `me`.
+pub fn add_member(room: str, me: str, user: str) needs { sql.Db } fails { sql.Error, Error } {
+    if owner_of(room)? != .Some(me.clone()) { fail Error.NotOwner }
+    if !bloodline.friends.are_friends(me, user)? { fail Error.NotFriends }
+    let _ = sql"INSERT OR IGNORE INTO members(room, user) VALUES($room, $user)".exec()?
+}
+
+/// Takes `user` out of a private room: the owner can remove anyone, and members can leave.
+/// When the owner leaves, whoever joined next takes over. The last one to leave deletes the room.
+pub fn remove_member(room: str, me: str, user: str) needs { sql.Db } fails { sql.Error, Error } {
+    let owner = owner_of(room)? ?? ""
+    if me != user && me != owner { fail Error.NotOwner }
+    let left: Vec<str> = []
+    for name in members(room)? { if name != user { left.push(name.clone()) } }
+    sql.tx_write(|mut tx: sql.Tx| {
+        let _ = tx.exec(sql"DELETE FROM members WHERE room = $room AND user = $user")?
+        if left.is_empty() {
+            let _ = tx.exec(sql"DELETE FROM messages WHERE room = $room")?
+            let _ = tx.exec(sql"DELETE FROM private_rooms WHERE room = $room")?
+            let _ = tx.exec(sql"DELETE FROM rooms WHERE name = $room")?
+        } else if user == owner {
+            let _ = tx.exec(sql"UPDATE private_rooms SET owner = ${left[0]} WHERE room = $room")?
+        }
+    })?
+}
