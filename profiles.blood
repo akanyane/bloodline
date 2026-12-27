@@ -1,0 +1,45 @@
+/// What people say about themselves: a display name, a short text and a color.
+namespace bloodline.profiles
+
+const MAX_DISPLAY: u64 = 160
+const MAX_ABOUT: u64 = 800
+/// The page has this many colors, numbered from 0.
+const COLORS: i64 = 8
+
+@derive(sql.Row, std.Json, Eq, Show)
+pub struct Profile {
+    /// The username, which never changes and tells people apart.
+    pub name: str,
+    /// Shown in place of the username. Empty when not set, and not unique.
+    pub display: str,
+    pub about: str,
+    /// -1 lets the page pick one from the username.
+    pub color: i64,
+}
+
+/// What a person can change.
+@derive(std.Json)
+pub struct Edit {
+    pub display: str,
+    pub about: str,
+    pub color: i64,
+}
+
+/// `None` when there's no such account.
+pub fn find(name: str) -> Option<Profile> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT u.name AS name, coalesce(p.display, '') AS display, coalesce(p.about, '') AS about, coalesce(p.color, -1) AS color FROM users u LEFT JOIN profiles p ON p.user = u.name WHERE u.name = $name".query_opt<Profile>()?
+}
+
+/// Whether `edit` fits the limits. Display names stay on one line.
+pub fn is_valid(edit: Edit) -> bool {
+    let display = edit.display.trim()
+    if display.len() > MAX_DISPLAY || edit.about.trim().len() > MAX_ABOUT || edit.color < -1 || edit.color >= COLORS { return false }
+    for i in 0..display.len() { if display.byte(i) < 32 || display.byte(i) == 127 { return false } }
+    true
+}
+
+pub fn save(name: str, edit: Edit) needs { sql.Db } fails { sql.Error } {
+    let display = edit.display.trim()
+    let about = edit.about.trim()
+    let _ = sql"INSERT OR REPLACE INTO profiles(user, display, about, color) VALUES($name, $display, $about, ${edit.color})".exec()?
+}

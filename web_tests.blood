@@ -455,6 +455,40 @@ test "making a room private cuts off whoever was already there" {
     }
 }
 
+priv fn profile_of(server: http.TestServer, name: str, cookie: str) -> bloodline.profiles.Profile needs { http.Exchange } fails { std.json.Bad, std.Malformed } {
+    std.json.decode<bloodline.profiles.Profile>(std.bytes.to_str(read(server, "/api/people/$name", cookie).body)?)?
+}
+
+test "people edit their own profile, and everyone online hears about it" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        assert profile_of(server, "ana", bia)? == bloodline.profiles.Profile { name: "ana", display: "", about: "", color: -1 }
+        assert read(server, "/api/people/ana", "").status == 401
+        assert read(server, "/api/people/nobody", bia).status == 404
+
+        assert read(server, "/api/rooms/general/events", bia).status == 200
+        let page = http.ConnId { slot: 90, gen: 1 }
+        assert http.SseHub.subscribe(page, "~bia")
+        let _ = http.SseHub.drain_pending()
+        assert send(server, "/api/profile", ana, "{\"display\":\" Ana Lú \",\"about\":\"Tea.\\nBooks.\",\"color\":3}").status == 204
+        assert profile_of(server, "ana", bia)? == bloodline.profiles.Profile { name: "ana", display: "Ana Lú", about: "Tea.\nBooks.", color: 3 }
+        assert profile_of(server, "bia", bia)?.display.is_empty()
+        let events: Vec<str> = []
+        for d in http.SseHub.drain_pending() { if d.conn == page { events.push("${d.frame.event} ${d.frame.data}") } }
+        assert events == ["profile {\"name\":\"ana\"}"]
+
+        for bad in ["{\"display\":\"a\\nb\",\"about\":\"\",\"color\":0}", "{\"display\":\"a\",\"about\":\"\",\"color\":8}", "{\"display\":\"a\"}"] {
+            assert send(server, "/api/profile", ana, bad).status == 422
+        }
+        assert send(server, "/api/profile", "", "{\"display\":\"x\",\"about\":\"\",\"color\":0}").status == 401
+        assert send(server, "/api/profile", ana, "{\"display\":\"\",\"about\":\"\",\"color\":-1}").status == 204
+        assert profile_of(server, "ana", ana)?.display.is_empty()
+    }
+}
+
 test "history pages both ways and shows the newest page first" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         bloodline.store.migrate()?

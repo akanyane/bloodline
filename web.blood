@@ -27,6 +27,8 @@ const CREATE_ROOM: u32 = 22
 const MEMBERS: u32 = 23
 const ADD_MEMBER: u32 = 24
 const REMOVE_MEMBER: u32 = 25
+const PROFILE: u32 = 26
+const SAVE_PROFILE: u32 = 27
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -252,6 +254,27 @@ priv fn online_names(listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) 
     })
 }
 
+priv fn show_profile(name: str) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    try {
+        let .Some(profile) = bloodline.profiles.find(name)? else { return http.Response.error_json(404, "no_account", "no account has that name") }
+        http.Response.json(200, profile)
+    } catch { e => database_error(e) }
+}
+
+/// Saves the profile of `me` and tells everyone online to load it again.
+priv fn save_profile(req: http.Request, me: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let given = try { req.json<bloodline.profiles.Edit>()? } catch { http.Answered { .. } => return refuse(422, "expected display, about and color") }
+    if !bloodline.profiles.is_valid(given) { return refuse(422, "the display name, text or color doesn't fit") }
+    try { bloodline.profiles.save(me, given)? } catch { e => return database_error(e) }
+    let told: Vec<str> = []
+    for name in online_names(listeners) {
+        if told.contains(name) { continue }
+        let _ = http.SseHub.publish(user_topic(name), http.SseFrame { event: "profile", data: std.json.encode(Me { name: me.clone() }) })
+        told.push(name.clone())
+    }
+    http.Response.no_content()
+}
+
 /// Shows "typing" to whoever has this conversation open. Nothing is stored.
 priv fn show_typing(me: str, room: str) -> http.Response needs { http.SseHub } {
     let _ = http.SseHub.publish(room, http.SseFrame { event: "typing", data: std.json.encode(Me { name: me.clone() }) })
@@ -421,6 +444,8 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Post, "/api/logout", LOGOUT)?
         b.add(.Post, "/api/password", CHANGE_PASSWORD)?
         b.add(.Get, "/api/me", ME)?
+        b.add(.Get, "/api/people/{name}", PROFILE)?
+        b.add(.Post, "/api/profile", SAVE_PROFILE)?
         b.add(.Get, "/api/friends", FRIENDS)?
         b.add(.Post, "/api/friends", ADD_FRIEND)?
         b.add(.Delete, "/api/friends/{name}", REMOVE_FRIEND)?
@@ -455,12 +480,14 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         let .Some(name) = user else { return .Reply(http.Response.error_json(401, "login_required", "log in first")) }
         if meta.route_id == CHANGE_PASSWORD { return .Reply(change_password(req, name, token ?? "", cost, listeners)) }
         if meta.route_id == ME { return .Reply(http.Response.json(200, Me { name })) }
+        if meta.route_id == SAVE_PROFILE { return .Reply(save_profile(req, name, listeners)) }
         if meta.route_id == ROOMS { return .Reply(list_rooms(name)) }
         if meta.route_id == CREATE_ROOM { return .Reply(create_room(req, name, listeners)) }
         if meta.route_id == FRIENDS { return .Reply(list_friends(name, listeners)) }
         if meta.route_id == ADD_FRIEND { return .Reply(add_friend(req, name)) }
         if meta.route_id == BLOCK { return .Reply(block(req, name, listeners)) }
         let target = req.param(0) ?? ""
+        if meta.route_id == PROFILE { return .Reply(show_profile(target)) }
         if meta.route_id == UNBLOCK { return .Reply(unblock(name, target)) }
         if meta.route_id == REMOVE_FRIEND { return .Reply(remove_friend(name, target, listeners)) }
         // `@name` is the private conversation with that friend.
