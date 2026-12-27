@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0](https://github.com/akanyane/bloodline/compare/v0.6.0...v0.7.0) (2026-12-27)
+
+
+### Features
+
+* add editable profiles ([#16](https://github.com/akanyane/bloodline/issues/16)) ([b624072](https://github.com/akanyane/bloodline/commit/b624072e314b0d8fcc8c3e163df81b697a98ce3f))
+* add private rooms ([#13](https://github.com/akanyane/bloodline/issues/13)) ([0668222](https://github.com/akanyane/bloodline/commit/066822264bc0630032a06a6ffdb04a111b0bfdc3))
+* give the interface a bolder look ([#15](https://github.com/akanyane/bloodline/issues/15)) ([7808dfa](https://github.com/akanyane/bloodline/commit/7808dfa4d4cafa82542389b41a64255b3c76a9f4))
+
 ## [0.6.0](https://github.com/akanyane/bloodline/compare/v0.5.0...v0.6.0) (2026-12-27)
 
 
