@@ -465,7 +465,7 @@ test "people edit their own profile, and everyone online hears about it" {
         let server = http.TestServer.new()?
         let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
         let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
-        assert profile_of(server, "ana", bia)? == bloodline.profiles.Profile { name: "ana", display: "", about: "", color: -1 }
+        assert profile_of(server, "ana", bia)? == bloodline.profiles.Profile { name: "ana", display: "", about: "", color: -1, photo: 0 }
         assert read(server, "/api/people/ana", "").status == 401
         assert read(server, "/api/people/nobody", bia).status == 404
 
@@ -474,7 +474,7 @@ test "people edit their own profile, and everyone online hears about it" {
         assert http.SseHub.subscribe(page, "~bia")
         let _ = http.SseHub.drain_pending()
         assert send(server, "/api/profile", ana, "{\"display\":\" Ana Lú \",\"about\":\"Tea.\\nBooks.\",\"color\":3}").status == 204
-        assert profile_of(server, "ana", bia)? == bloodline.profiles.Profile { name: "ana", display: "Ana Lú", about: "Tea.\nBooks.", color: 3 }
+        assert profile_of(server, "ana", bia)? == bloodline.profiles.Profile { name: "ana", display: "Ana Lú", about: "Tea.\nBooks.", color: 3, photo: 0 }
         assert profile_of(server, "bia", bia)?.display.is_empty()
         let events: Vec<str> = []
         for d in http.SseHub.drain_pending() { if d.conn == page { events.push("${d.frame.event} ${d.frame.data}") } }
@@ -486,6 +486,49 @@ test "people edit their own profile, and everyone online hears about it" {
         assert send(server, "/api/profile", "", "{\"display\":\"x\",\"about\":\"\",\"color\":0}").status == 401
         assert send(server, "/api/profile", ana, "{\"display\":\"\",\"about\":\"\",\"color\":-1}").status == 204
         assert profile_of(server, "ana", ana)?.display.is_empty()
+    }
+}
+
+/// The start of a JPEG that says it is `side` pixels wide and 256 high.
+priv fn jpeg(side: u64) -> Vec<u8> {
+    [0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc0, 0, 11, 8, 1, 0, (side / 256).to_u8(), (side % 256).to_u8(), 1, 1, 17, 0]
+}
+
+priv fn send_photo(server: http.TestServer, cookie: str, media: str, bytes: Vec<u8>) -> u16 needs { http.Exchange } {
+    server.call(http.TestReq.post("/api/profile/photo").header("Cookie", cookie).header("Content-Type", media).body_bytes(bytes)).status
+}
+
+test "people add and remove their own photo" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        assert read(server, "/api/people/ana/photo", bia).status == 404
+        assert send_photo(server, ana, "image/jpeg", jpeg(256)) == 204
+        assert profile_of(server, "ana", bia)?.photo > 0
+        assert profile_of(server, "bia", bia)?.photo == 0
+
+        let photo = read(server, "/api/people/ana/photo", bia)
+        assert photo.status == 200
+        assert (photo.header("Content-Type") ?? "") == "image/jpeg"
+        assert std.bytes.eq(photo.body, jpeg(256))
+        assert read(server, "/api/people/ana/photo", "").status == 401
+
+        assert send_photo(server, "", "image/jpeg", jpeg(256)) == 401
+        assert send_photo(server, ana, "text/plain", jpeg(256)) == 415
+        assert send_photo(server, ana, "image/jpeg", jpeg(9_000)) == 422
+        assert send_photo(server, ana, "image/jpeg", std.bytes.of_str("<script>alert(1)</script>")) == 422
+        assert send_photo(server, ana, "image/jpeg", []) == 422
+        let big = jpeg(256)
+        while big.len() <= 131_072 { big.push(0) }
+        assert send_photo(server, ana, "image/jpeg", big) == 422
+
+        assert remove(server, "/api/profile/photo", bia) == 204
+        assert read(server, "/api/people/ana/photo", ana).status == 200
+        assert remove(server, "/api/profile/photo", ana) == 204
+        assert read(server, "/api/people/ana/photo", ana).status == 404
+        assert profile_of(server, "ana", ana)?.photo == 0
     }
 }
 

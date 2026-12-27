@@ -29,6 +29,9 @@ const ADD_MEMBER: u32 = 24
 const REMOVE_MEMBER: u32 = 25
 const PROFILE: u32 = 26
 const SAVE_PROFILE: u32 = 27
+const PHOTO: u32 = 28
+const SAVE_PHOTO: u32 = 29
+const REMOVE_PHOTO: u32 = 30
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -132,9 +135,9 @@ priv fn history(req: http.Request, room: str) -> http.Response needs { sql.Db, s
 
 priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 
-/// Other sites can't send this type without a CORS preflight, which this server never grants.
-priv fn sends_json(req: http.Request) -> bool {
-    (req.header("Content-Type") ?? "").starts_with("application/json")
+/// Other sites can't send JSON or JPEG without a CORS preflight, which this server never grants.
+priv fn sends(req: http.Request, media: str) -> bool {
+    (req.header("Content-Type") ?? "").starts_with(media)
 }
 
 /// Saves the message first, so everything published can also be read back from history.
@@ -261,18 +264,45 @@ priv fn show_profile(name: str) -> http.Response needs { sql.Db, std.sys.Stdio }
     } catch { e => database_error(e) }
 }
 
-/// Saves the profile of `me` and tells everyone online to load it again.
+/// Saves the display name, text and color of `me`.
 priv fn save_profile(req: http.Request, me: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
     let given = try { req.json<bloodline.profiles.Edit>()? } catch { http.Answered { .. } => return refuse(422, "expected display, about and color") }
     if !bloodline.profiles.is_valid(given) { return refuse(422, "the display name, text or color doesn't fit") }
     try { bloodline.profiles.save(me, given)? } catch { e => return database_error(e) }
+    announce_profile(me, listeners)
+    http.Response.no_content()
+}
+
+/// The page adds the photo's version to the address, so browsers can keep each one.
+priv fn show_photo(name: str) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    try {
+        let .Some(bytes) = bloodline.photos.find(name)? else { return http.Response.error_json(404, "no_photo", "there's no photo") }
+        http.Response.bytes(200, bytes).with_content_type("image/jpeg").with_header("Cache-Control", "private, max-age=31536000, immutable")
+    } catch { e => database_error(e) }
+}
+
+priv fn save_photo(req: http.Request, me: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
+    let bytes = std.slice.to_vec(req.body_bytes())
+    if !bloodline.photos.is_valid(bytes) { return refuse(422, "expected a small JPEG of 256 by 256 pixels") }
+    try { bloodline.photos.save(me, bytes, now_ms())? } catch { e => return database_error(e) }
+    announce_profile(me, listeners)
+    http.Response.no_content()
+}
+
+priv fn remove_photo(me: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    try { bloodline.photos.remove(me)? } catch { e => return database_error(e) }
+    announce_profile(me, listeners)
+    http.Response.no_content()
+}
+
+/// Tells everyone online to load the profile of `me` again.
+priv fn announce_profile(me: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) needs { http.SseHub } {
     let told: Vec<str> = []
     for name in online_names(listeners) {
         if told.contains(name) { continue }
         let _ = http.SseHub.publish(user_topic(name), http.SseFrame { event: "profile", data: std.json.encode(Me { name: me.clone() }) })
         told.push(name.clone())
     }
-    http.Response.no_content()
 }
 
 /// Shows "typing" to whoever has this conversation open. Nothing is stored.
@@ -446,6 +476,9 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Get, "/api/me", ME)?
         b.add(.Get, "/api/people/{name}", PROFILE)?
         b.add(.Post, "/api/profile", SAVE_PROFILE)?
+        b.add(.Get, "/api/people/{name}/photo", PHOTO)?
+        b.add(.Post, "/api/profile/photo", SAVE_PHOTO)?
+        b.add(.Delete, "/api/profile/photo", REMOVE_PHOTO)?
         b.add(.Get, "/api/friends", FRIENDS)?
         b.add(.Post, "/api/friends", ADD_FRIEND)?
         b.add(.Delete, "/api/friends/{name}", REMOVE_FRIEND)?
@@ -470,7 +503,8 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == STYLE { return asset("text/css; charset=utf-8", bloodline.assets.STYLE) }
         if meta.route_id == SCRIPT { return asset("text/javascript; charset=utf-8", bloodline.assets.SCRIPT) }
         if meta.route_id == ICON { return asset("image/svg+xml", bloodline.assets.ICON) }
-        if req.method() is .Post && !sends_json(req) { return .Reply(refuse(415, "send application/json")) }
+        let media = if meta.route_id == SAVE_PHOTO { "image/jpeg" } else { "application/json" }
+        if req.method() is .Post && !sends(req, media) { return .Reply(refuse(415, "send $media")) }
         if meta.route_id == REGISTER || meta.route_id == LOGIN {
             return .Reply(enter(req, meta.route_id == REGISTER, cost))
         }
@@ -481,6 +515,8 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == CHANGE_PASSWORD { return .Reply(change_password(req, name, token ?? "", cost, listeners)) }
         if meta.route_id == ME { return .Reply(http.Response.json(200, Me { name })) }
         if meta.route_id == SAVE_PROFILE { return .Reply(save_profile(req, name, listeners)) }
+        if meta.route_id == SAVE_PHOTO { return .Reply(save_photo(req, name, listeners)) }
+        if meta.route_id == REMOVE_PHOTO { return .Reply(remove_photo(name, listeners)) }
         if meta.route_id == ROOMS { return .Reply(list_rooms(name)) }
         if meta.route_id == CREATE_ROOM { return .Reply(create_room(req, name, listeners)) }
         if meta.route_id == FRIENDS { return .Reply(list_friends(name, listeners)) }
@@ -488,6 +524,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == BLOCK { return .Reply(block(req, name, listeners)) }
         let target = req.param(0) ?? ""
         if meta.route_id == PROFILE { return .Reply(show_profile(target)) }
+        if meta.route_id == PHOTO { return .Reply(show_photo(target)) }
         if meta.route_id == UNBLOCK { return .Reply(unblock(name, target)) }
         if meta.route_id == REMOVE_FRIEND { return .Reply(remove_friend(name, target, listeners)) }
         // `@name` is the private conversation with that friend.

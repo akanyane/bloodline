@@ -1,0 +1,45 @@
+/// Profile photos: small square JPEGs, cropped and shrunk by the page before it sends them.
+namespace bloodline.photos
+
+const MAX_BYTES: u64 = 131_072
+/// Width and height in pixels.
+const SIDE: u64 = 256
+
+@derive(sql.Row)
+priv struct Stored {
+    bytes: Vec<u8>,
+}
+
+/// Whether `bytes` start like a JPEG of the right size. Small files can claim to be huge pictures, which would slow down every page showing them.
+pub fn is_valid(bytes: [u8]) -> bool {
+    if bytes.len > MAX_BYTES || bytes.len < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 { return false }
+    let at: u64 = 2
+    // Each segment is 0xff, its kind, and a two-byte length that counts itself.
+    while at + 9 <= bytes.len {
+        if bytes[at] != 0xff { return false }
+        let kind = bytes[at + 1]
+        let is_frame = kind >= 0xc0 && kind <= 0xcf && kind != 0xc4 && kind != 0xc8 && kind != 0xcc
+        if is_frame { return pair(bytes, at + 5) == SIDE && pair(bytes, at + 7) == SIDE }
+        let size = pair(bytes, at + 2)
+        if size < 2 { return false }
+        at += 2 + size
+    }
+    false
+}
+
+priv fn pair(bytes: [u8], at: u64) -> u64 { bytes[at].to_u64() * 256 + bytes[at + 1].to_u64() }
+
+pub fn find(name: str) -> Option<Vec<u8>> needs { sql.Db } fails { sql.Error } {
+    let .Some(found) = sql"SELECT bytes FROM photos WHERE user = $name".query_opt<Stored>()? else { return .None }
+    .Some(found.bytes.clone())
+}
+
+/// `now` becomes the photo's version, so a new photo gets a new address.
+pub fn save(name: str, bytes: Vec<u8>, now: i64) needs { sql.Db } fails { sql.Error } {
+    let version = std.num.max(now, 1)
+    let _ = sql"INSERT OR REPLACE INTO photos(user, bytes, version) VALUES($name, $bytes, $version)".exec()?
+}
+
+pub fn remove(name: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM photos WHERE user = $name".exec()?
+}

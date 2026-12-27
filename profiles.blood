@@ -15,6 +15,8 @@ pub struct Profile {
     pub about: str,
     /// -1 lets the page pick one from the username.
     pub color: i64,
+    /// Changes with each new photo. 0 means there isn't one.
+    pub photo: i64,
 }
 
 /// What a person can change.
@@ -27,7 +29,7 @@ pub struct Edit {
 
 /// `None` when there's no such account.
 pub fn find(name: str) -> Option<Profile> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT u.name AS name, coalesce(p.display, '') AS display, coalesce(p.about, '') AS about, coalesce(p.color, -1) AS color FROM users u LEFT JOIN profiles p ON p.user = u.name WHERE u.name = $name".query_opt<Profile>()?
+    sql"SELECT u.name AS name, coalesce(p.display, '') AS display, coalesce(p.about, '') AS about, coalesce(p.color, -1) AS color, coalesce(f.version, 0) AS photo FROM users u LEFT JOIN profiles p ON p.user = u.name LEFT JOIN photos f ON f.user = u.name WHERE u.name = $name".query_opt<Profile>()?
 }
 
 /// Whether `edit` fits the limits. Display names stay on one line.
