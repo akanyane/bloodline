@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/akanyane/bloodline/compare/v0.5.0...v0.6.0) (2026-12-27)
+
+
+### Features
+
+* let people delete their messages ([#11](https://github.com/akanyane/bloodline/issues/11)) ([78018f8](https://github.com/akanyane/bloodline/commit/78018f8dddf49ff0c913e70551ebd70ae1c94c0e))
+
 ## [0.5.0](https://github.com/akanyane/bloodline/compare/v0.4.0...v0.5.0) (2026-12-26)
 
 
