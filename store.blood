@@ -3,6 +3,8 @@ namespace bloodline.store
 
 /// Messages returned by one history request.
 pub const PAGE_SIZE: i64 = 100
+/// How much of the original a reply shows.
+const QUOTE_CHARS: i64 = 160
 
 @derive(sql.Row, std.Json, Eq, Show)
 pub struct Message {
@@ -13,6 +15,11 @@ pub struct Message {
     pub body: str,
     /// Milliseconds since the Unix epoch.
     pub sent_at: i64,
+    /// The message this one answers, or 0.
+    pub reply_to: i64,
+    pub quoted_author: str,
+    /// The start of that message. Empty when it was deleted.
+    pub quoted: str,
 }
 
 /// Creates or upgrades the schema.
@@ -135,31 +142,47 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
                 );
                 """,
         },
+        sql.Migration {
+            version: 9,
+            name: "add_replies",
+            up: "ALTER TABLE messages ADD COLUMN reply_to INTEGER NOT NULL DEFAULT 0;",
+        },
     ]
     let _ = sql.migrate(migrations)?
 }
 
-/// Saves a message, creating its room on first use.
-pub fn add(room: str, author: str, body: str, sent_at: i64) -> Message needs { sql.Db } fails { sql.Error } {
+/// Every message with what it replies to, up to the caller's own conditions.
+priv fn shown() -> sql.Query {
+    sql"SELECT m.id AS id, m.room AS room, m.author AS author, m.body AS body, m.sent_at AS sent_at, m.reply_to AS reply_to, coalesce(q.author, '') AS quoted_author, coalesce(substr(q.body, 1, $QUOTE_CHARS), '') AS quoted FROM messages m LEFT JOIN messages q ON q.id = m.reply_to AND q.room = m.room"
+}
+
+/// Saves a message, creating its room on first use. `reply_to` is 0 when it isn't a reply.
+pub fn add(room: str, author: str, body: str, sent_at: i64, reply_to: i64 = 0) -> Message needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT OR IGNORE INTO rooms(name) VALUES($room)".exec()?
-    sql"INSERT INTO messages(room, author, body, sent_at) VALUES($room, $author, $body, $sent_at) RETURNING id, room, author, body, sent_at".returning_one<Message>()?
+    let id = sql"INSERT INTO messages(room, author, body, sent_at, reply_to) VALUES($room, $author, $body, $sent_at, $reply_to) RETURNING id".scalar<i64>()?
+    sql"${shown()} WHERE m.id = $id".returning_one<Message>()?
+}
+
+/// Whether `room` has a message `id` that wasn't deleted.
+pub fn can_reply(room: str, id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM messages WHERE id = $id AND room = $room AND body <> ''".scalar<i64>()? > 0
 }
 
 /// The newest page of `room`, oldest message first.
 pub fn latest(room: str) -> Vec<Message> needs { sql.Db } fails { sql.Error } {
-    let page = sql"SELECT id, room, author, body, sent_at FROM messages WHERE room = $room ORDER BY id DESC LIMIT $PAGE_SIZE".query_as<Message>()?
+    let page = sql"${shown()} WHERE m.room = $room ORDER BY m.id DESC LIMIT $PAGE_SIZE".query_as<Message>()?
     page.reverse()
     page
 }
 
 /// The first page of `room` after message `id`, used to catch up after a reconnect.
 pub fn after(room: str, id: i64) -> Vec<Message> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, room, author, body, sent_at FROM messages WHERE room = $room AND id > $id ORDER BY id LIMIT $PAGE_SIZE".query_as<Message>()?
+    sql"${shown()} WHERE m.room = $room AND m.id > $id ORDER BY m.id LIMIT $PAGE_SIZE".query_as<Message>()?
 }
 
 /// The page of `room` just before message `id`, oldest message first.
 pub fn before(room: str, id: i64) -> Vec<Message> needs { sql.Db } fails { sql.Error } {
-    let page = sql"SELECT id, room, author, body, sent_at FROM messages WHERE room = $room AND id < $id ORDER BY id DESC LIMIT $PAGE_SIZE".query_as<Message>()?
+    let page = sql"${shown()} WHERE m.room = $room AND m.id < $id ORDER BY m.id DESC LIMIT $PAGE_SIZE".query_as<Message>()?
     page.reverse()
     page
 }
