@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/akanyane/bloodline/compare/v0.8.0...v0.9.0) (2026-12-28)
+
+
+### Features
+
+* add replies to messages ([#19](https://github.com/akanyane/bloodline/issues/19)) ([9c62631](https://github.com/akanyane/bloodline/commit/9c62631d63756d2cc646a9b7b1f48f3aacc1db2a))
+
 ## [0.8.0](https://github.com/akanyane/bloodline/compare/v0.7.0...v0.8.0) (2026-12-28)
 
 
