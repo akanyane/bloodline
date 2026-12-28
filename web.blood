@@ -32,6 +32,7 @@ const SAVE_PROFILE: u32 = 27
 const PHOTO: u32 = 28
 const SAVE_PHOTO: u32 = 29
 const REMOVE_PHOTO: u32 = 30
+const SEARCH: u32 = 31
 
 const MAX_ROOM: u64 = 32
 const MAX_BODY: u64 = 4_000
@@ -133,6 +134,16 @@ priv fn history(req: http.Request, room: str) -> http.Response needs { sql.Db, s
         let page = if after.is_some() { bloodline.store.after(room, id)? } else { bloodline.store.before(room, id)? }
         http.Response.json(200, page)
     } catch { e => database_error(e) }
+}
+
+priv fn search(req: http.Request, room: str) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    let form = http.Form.parse(std.bytes.to_str(req.query()) ?? "")
+    let words = bloodline.search.words_of(http.Form.get_cloned(form, "q") ?? "")
+    if words.is_empty() { return refuse(422, "expected q with 1 to 200 bytes") }
+    let before = if http.Form.get_cloned(form, "before") is .Some(text) {
+        std.num.parse_i64(text) catch { std.Malformed { .. } | std.Overflow { .. } => return refuse(400, "expected a message id") }
+    } else { std.i64.MAX }
+    try { http.Response.json(200, bloodline.search.find(room, words, before)?) } catch { e => database_error(e) }
 }
 
 priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
@@ -497,6 +508,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         b.add(.Get, "/api/rooms/{room}/messages", HISTORY)?
         b.add(.Post, "/api/rooms/{room}/messages", POST_MESSAGE)?
         b.add(.Delete, "/api/rooms/{room}/messages/{id}", DELETE_MESSAGE)?
+        b.add(.Get, "/api/rooms/{room}/search", SEARCH)?
         b.add(.Post, "/api/rooms/{room}/read", MARK_READ)?
         b.add(.Post, "/api/rooms/{room}/typing", TYPING)?
         b.add_stream(.Get, "/api/rooms/{room}/events", EVENTS)?
@@ -561,6 +573,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == TYPING {
             return .Reply(if is_private { show_typing(name, room) } else { http.Response.status_json(404) })
         }
+        if meta.route_id == SEARCH { return .Reply(search(req, room)) }
         if meta.route_id == HISTORY { return .Reply(history(req, room)) }
         if meta.route_id == POST_MESSAGE { return .Reply(post_message(req, room, name)) }
         if !http.SseHub.subscribe(meta.conn_id, room) || !http.SseHub.subscribe(meta.conn_id, user_topic(name)) { return .Reply(http.Response.status_json(503)) }

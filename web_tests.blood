@@ -569,6 +569,56 @@ test "replies quote a message from the same conversation until it's deleted" {
     }
 }
 
+priv fn search_ids(server: http.TestServer, target: str, cookie: str) -> Vec<i64> needs { http.Exchange } fails { std.json.Bad, std.Malformed } {
+    let found = std.json.decode<bloodline.search.Found>(std.bytes.to_str(read(server, target, cookie).body)?)?
+    let ids: Vec<i64> = []
+    for m in found.messages { ids.push(m.id) }
+    ids
+}
+
+test "search finds words in any case, order or accent, only where you can read" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let one = message_of(send(server, "/api/rooms/general/messages", ana, "{\"body\":\"Reunião de AÇÃO amanhã\"}"))?
+        let two = message_of(send(server, "/api/rooms/general/messages", bia, "{\"body\":\"100% certo: a acao e hoje\"}"))?
+        let _ = send(server, "/api/rooms/games/messages", bia, "{\"body\":\"acao\"}")
+        assert search_ids(server, "/api/rooms/general/search?q=ac%C3%A3o", ana)? == [two.id, one.id]
+        assert search_ids(server, "/api/rooms/general/search?q=amanha+REUNI%C3%83O", ana)? == [one.id]
+        assert search_ids(server, "/api/rooms/general/search?q=100%25", ana)? == [two.id]
+        assert search_ids(server, "/api/rooms/general/search?q=%25", ana)? == [two.id]
+        assert search_ids(server, "/api/rooms/general/search?q=acao&before=${two.id}", ana)? == [one.id]
+        assert search_ids(server, "/api/rooms/general/search?q=missing", ana)?.is_empty()
+
+        assert remove(server, "/api/rooms/general/messages/${one.id}", ana) == 204
+        assert search_ids(server, "/api/rooms/general/search?q=acao", ana)? == [two.id]
+
+        assert read(server, "/api/rooms/general/search?q=+", ana).status == 422
+        assert read(server, "/api/rooms/general/search?q=${"a".repeat(201)}", ana).status == 422
+        assert read(server, "/api/rooms/general/search?q=a&before=x", ana).status == 400
+        assert read(server, "/api/rooms/general/search?q=a", "").status == 401
+        assert read(server, "/api/rooms/@bia/search?q=a", ana).status == 403
+        assert send(server, "/api/rooms", ana, "{\"name\":\"den\"}").status < 300
+        assert read(server, "/api/rooms/den/search?q=a", bia).status == 403
+    }
+}
+
+test "a long search goes on from where it stopped" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        bloodline.store.migrate()?
+        let first = bloodline.store.add("general", "ana", "needle", 1)?
+        for i in 1..=5_200i64 { let _ = bloodline.store.add("general", "ana", "hay", i)? }
+        let start = bloodline.search.find("general", ["needle"], std.i64.MAX)?
+        assert start.messages.is_empty() && start.next > 0
+        let rest = bloodline.search.find("general", ["needle"], start.next)?
+        assert rest.messages == [first] && rest.next == 0
+        let page = bloodline.search.find("general", ["hay"], std.i64.MAX)?
+        assert page.messages.len() == 30 && page.next == page.messages[29].id
+    }
+}
+
 test "history pages both ways and shows the newest page first" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         bloodline.store.migrate()?

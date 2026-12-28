@@ -103,8 +103,13 @@ pub const PAGE: str = r##"<!doctype html>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
       <span id="title-avatar" aria-hidden="true" hidden></span>
-      <h1 id="title"></h1>
-      <span id="presence"></span>
+      <div class="heading">
+        <h1 id="title"></h1>
+        <span id="presence"></span>
+      </div>
+      <button id="open-search" type="button" class="icon" aria-label="Search messages" title="Search messages">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg>
+      </button>
       <button id="open-members" type="button" class="icon" aria-label="Members" title="Members" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 0 1 0 8M18 14c3 .6 4 3 4 6"/></svg>
       </button>
@@ -211,6 +216,19 @@ pub const PAGE: str = r##"<!doctype html>
     <button id="person-action" type="button" class="quiet"></button>
     <button id="person-close" type="button" class="primary">Close</button>
   </div>
+</dialog>
+
+<dialog id="search-dialog" aria-labelledby="search-title">
+  <form id="search-form" role="search">
+    <h2 id="search-title">Search</h2>
+    <button id="search-close" type="button" class="icon" aria-label="Close" title="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <input id="query" type="search" maxlength="60" autocomplete="off" aria-label="Words to find" placeholder="Words to find">
+  </form>
+  <p id="search-note" role="status"></p>
+  <ul id="results"></ul>
+  <button id="more-results" type="button" class="link" hidden>More results</button>
 </dialog>
 
 <dialog id="members-dialog" aria-labelledby="members-title">
@@ -407,13 +425,14 @@ a[aria-current] .online::after { border-color: var(--button); }
 /* Conversation */
 main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: .75rem; min-height: 4.75rem; padding: .5rem 1.5rem; border-bottom: 1px solid var(--line); }
-#presence { flex: 1; color: var(--muted); font-size: .875rem; }
+.heading { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0 .75rem; }
+#presence { flex: none; color: var(--muted); font-size: .875rem; }
 header h1.room::before { content: "#"; margin-right: .15em; color: var(--accent); }
 header h1 { min-width: 0; font: 600 1.875rem/1.2 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #menu { display: none; position: relative; }
 #menu[data-alert]::after { content: ""; position: absolute; top: .45rem; right: .4rem; width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); }
 #status { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .875rem; }
-#status::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: #c98a1b; }
+#status::before { content: ""; flex: none; width: .55rem; height: .55rem; border-radius: 50%; background: #c98a1b; }
 #status[data-state="live"]::before { background: #2f9e62; }
 .scroll, .lists, .people { scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
@@ -450,6 +469,20 @@ header h1 { min-width: 0; font: 600 1.875rem/1.2 var(--display); overflow: hidde
   .reply { opacity: 0; }
   #messages li:hover .reply, .reply:focus-visible { opacity: 1; }
 }
+#search-dialog[open] { display: flex; flex-direction: column; height: min(40rem, 85dvh); width: min(36rem, 100vw - 2.5rem); max-width: none; }
+#search-form { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+#search-form input { grid-column: 1 / -1; margin-top: .75rem; }
+#query::-webkit-search-cancel-button { display: none; }
+#search-note { margin: .75rem 0; color: var(--muted); font-size: .9375rem; }
+#results { flex: 0 1 auto; min-height: 0; margin: 0 -.75rem; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; }
+#results button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .1rem 1rem; width: 100%; padding: .6rem .75rem; border-radius: .6rem; text-align: left; }
+#results button:hover { background: var(--hover); }
+#results button:focus-visible { outline-offset: -2px; }
+#results strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: light-dark(oklch(.45 .13 var(--hue)), oklch(.8 .1 var(--hue))); }
+#results time { color: var(--muted); font-size: .8125rem; }
+#results .match { grid-column: 1 / -1; overflow-wrap: anywhere; }
+#results mark { padding: 0 .1em; border-radius: .2em; background: light-dark(#f6d3d3, #6d2f39); color: inherit; }
+#more-results { align-self: flex-start; margin-top: .75rem; }
 #messages li.found .line { animation: found 2s ease-out; }
 @keyframes found { 0%, 40% { background: light-dark(#f6d3d3, #55232d); } }
 #replying { display: flex; align-items: center; gap: .5rem; width: 100%; max-width: 50rem; margin: 0 auto .4rem; padding-left: 1rem; }
@@ -496,8 +529,12 @@ header h1 { min-width: 0; font: 600 1.875rem/1.2 var(--display); overflow: hidde
   #sidebar { position: fixed; inset: 0 auto 0 0; width: min(19rem, 86vw); height: 100dvh; max-height: none; box-shadow: 0 0 40px rgb(0 0 0 / .35); }
   #sidebar::backdrop { background: rgb(20 8 11 / .5); }
   #menu { display: grid; margin-left: -.5rem; }
-  header { min-height: 4rem; padding: .5rem 1rem; }
-  header h1 { font-size: 1.5rem; }
+  header { gap: .25rem; min-height: 4rem; padding: .5rem 1rem; }
+  header h1 { max-width: 100%; font-size: 1.5rem; }
+  .heading { flex-direction: column; align-items: flex-start; margin-left: .35rem; }
+  #presence { max-width: 100%; font-size: .8125rem; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status[data-state="live"] { gap: 0; margin-left: .35rem; font-size: 0; }
+  #status::before { font-size: 1rem; }
   #messages { padding: .75rem 1rem; }
   #messages .line { gap: .5rem; }
   .sent { font-size: 0; }
@@ -518,6 +555,7 @@ const PAGE_SIZE = 100;
 const GROUP_MS = 5 * 60 * 1000;
 const timeFormat = new Intl.DateTimeFormat('en', { timeStyle: 'short' });
 const detailFormat = new Intl.DateTimeFormat('en', { dateStyle: 'full', timeStyle: 'medium' });
+const shortFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' });
 const dayFormat = new Intl.DateTimeFormat('en', { dateStyle: 'full' });
 let me = '';
 let room = '';
@@ -751,6 +789,11 @@ function erase(id) {
   erased.add(id);
   for (const quote of document.querySelectorAll('.quote[data-original="' + id + '"]')) blankQuote(quote);
   if (replyTo?.id === id) setReply(null);
+  const result = $('results').querySelector('[data-result="' + id + '"]');
+  if (result) {
+    result.remove();
+    countResults();
+  }
   const item = $('messages').querySelector('li[data-id="' + id + '"]');
   if (!item) return;
   const follow = atEnd();
@@ -805,13 +848,12 @@ function itemOf(id) {
 // Goes to a message, loading older ones until it's found.
 async function goTo(id) {
   const from = visit;
-  while (!itemOf(id) && !$('older').hidden) {
-    const first = firstMessage.id;
-    const waiting = loadingOlder;
-    if (waiting) await new Promise((done) => setTimeout(done, 100)); else await loadOlder();
+  while (loadingOlder) {
+    await new Promise((done) => setTimeout(done, 100));
     if (from !== visit) return;
-    if (!waiting && firstMessage.id === first && !$('older').hidden) break;
   }
+  if (!itemOf(id)) await loadOlder(id);
+  if (from !== visit) return;
   const item = itemOf(id);
   if (!item) { showText('error', 'Couldn’t load that message. Try again.'); return; }
   item.scrollIntoView({ block: 'center' });
@@ -820,6 +862,124 @@ async function goTo(id) {
   item.classList.add('found');
   item.tabIndex = -1;
   item.focus({ preventScroll: true });
+}
+
+// Search
+
+const QUERY_DELAY = 250;
+const FEW_RESULTS = 10;
+let searchTimer = 0;
+let searchTurn = 0;
+let searchNext = 0;
+
+// Each letter without case or accents, as the server compares them.
+function foldLetters(letters) {
+  return letters.map((c) => c.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
+}
+
+function foldedWords(query) {
+  return foldLetters([...query]).join('').split(/\s+/).filter(Boolean);
+}
+
+// The part of `text` around the first word found, with every match marked.
+function matchOf(text, words) {
+  const letters = [...text.replace(/\s+/g, ' ')];
+  const folded = foldLetters(letters);
+  const joined = folded.join('');
+  const owner = folded.flatMap((part, i) => Array(part.length).fill(i));
+  const marked = new Set();
+  for (const word of words) {
+    for (let at = joined.indexOf(word); at >= 0; at = joined.indexOf(word, at + word.length)) {
+      for (let i = at; i < at + word.length; i++) marked.add(owner[i]);
+    }
+  }
+  const start = marked.size ? Math.max(0, Math.min(...marked) - 50) : 0;
+  const end = Math.min(letters.length, start + 200);
+  const node = make('span', 'match', start ? '…' : '');
+  for (let i = start; i < end;) {
+    const hit = marked.has(i);
+    let stop = i;
+    while (stop < end && marked.has(stop) === hit) stop++;
+    const part = letters.slice(i, stop).join('');
+    node.append(hit ? make('mark', '', part) : part);
+    i = stop;
+  }
+  if (end < letters.length) node.append('…');
+  return node;
+}
+
+function resultItem(message, words) {
+  const item = make('li');
+  const button = make('button');
+  const sent = new Date(message.sent_at);
+  const time = make('time', '', shortFormat.format(sent));
+  time.dateTime = sent.toISOString();
+  button.type = 'button';
+  paintHue(button, message.author);
+  button.append(named('strong', '', message.author), time, matchOf(message.body, words));
+  button.addEventListener('click', () => {
+    $('search-dialog').close();
+    goTo(message.id);
+  });
+  item.dataset.result = message.id;
+  item.append(button);
+  return item;
+}
+
+function countResults() {
+  const count = $('results').children.length;
+  const more = searchNext ? ' so far' : '';
+  $('search-note').textContent = count ? count + (count === 1 ? ' message' : ' messages') + more : 'No messages found.';
+}
+
+// Starts a search, or with `more` goes on with the last one.
+async function runSearch(more) {
+  clearTimeout(searchTimer);
+  const turn = ++searchTurn;
+  const query = $('query').value.trim();
+  const words = foldedWords(query);
+  $('more-results').hidden = true;
+  if (!more) {
+    searchNext = 0;
+    if (!words.length) {
+      $('results').replaceChildren();
+      $('search-note').textContent = '';
+      return;
+    }
+  }
+  $('search-note').textContent = 'Searching…';
+  let fresh = !more;
+  let added = 0;
+  try {
+    do {
+      const from = searchNext ? '&before=' + searchNext : '';
+      const page = await getJson('/api/rooms/' + room + '/search?q=' + encodeURIComponent(query) + from);
+      if (turn !== searchTurn) return;
+      if (fresh) $('results').replaceChildren();
+      fresh = false;
+      const items = page.messages.filter((m) => !erased.has(m.id)).map((m) => resultItem(m, words));
+      $('results').append(...items);
+      added += items.length;
+      searchNext = page.next;
+    } while (searchNext && added < FEW_RESULTS);
+    countResults();
+    $('more-results').hidden = !searchNext;
+  } catch {
+    if (turn !== searchTurn) return;
+    if (fresh) $('results').replaceChildren();
+    $('search-note').textContent = 'Couldn’t search. Try again.';
+    $('more-results').hidden = !searchNext;
+  }
+}
+
+function clearSearch() {
+  clearTimeout(searchTimer);
+  searchTurn++;
+  searchNext = 0;
+  $('query').value = '';
+  $('results').replaceChildren();
+  $('search-note').textContent = '';
+  $('more-results').hidden = true;
 }
 
 async function deleteMessage(id) {
@@ -939,24 +1099,35 @@ function add(message, live) {
 }
 
 // Adds the page above the first message, keeping what's on screen in place.
-async function loadOlder() {
+// With `until`, adds every page down to that message at once: drawing each one is slow.
+async function loadOlder(until = 0) {
   if (loadingOlder || $('older').hidden) return;
   const id = visit;
   loadingOlder = true;
   $('older').textContent = 'Loading…';
   try {
-    const page = await getJson('/api/rooms/' + room + '/messages?before=' + firstMessage.id);
-    if (id !== visit) return;
+    const pages = [];
+    let page;
+    let before = firstMessage.id;
+    do {
+      page = await getJson('/api/rooms/' + room + '/messages?before=' + before);
+      if (id !== visit) return;
+      pages.unshift(page);
+      before = page[0]?.id;
+    } while (until && page.length === PAGE_SIZE && before > until);
+    const added = pages.flat();
     const box = $('scroll');
     const fromEnd = box.scrollHeight - box.scrollTop;
-    if (page.length) {
+    if (added.length) {
       // The old first message may now belong to the day and author above it.
       const list = $('messages');
       list.firstChild.remove();
       list.firstChild.remove();
-      const shown = [...page, firstMessage];
-      list.prepend(...shown.flatMap((m, i) => render(m, shown[i - 1], false)));
-      firstMessage = page[0];
+      const shown = [...added, firstMessage];
+      const items = document.createDocumentFragment();
+      shown.forEach((m, i) => items.append(...render(m, shown[i - 1], false)));
+      list.prepend(items);
+      firstMessage = added[0];
     }
     $('older').hidden = page.length < PAGE_SIZE;
     box.scrollTop = box.scrollHeight - fromEnd;
@@ -1271,6 +1442,7 @@ function enter() {
     drafts.set(room, { text: $('body').value, reply: replyTo });
     $('body').value = drafts.get(next)?.text || '';
     setReply(drafts.get(next)?.reply || null);
+    $('search-dialog').close();
   }
   room = next;
   const id = ++visit;
@@ -1767,6 +1939,23 @@ $('body').addEventListener('input', () => {
   post('/api/rooms/' + room + '/typing', {}).catch(() => {});
 });
 
+$('open-search').addEventListener('click', () => {
+  $('search-title').textContent = 'Search ' + (isPrivate() ? displayOf(room.slice(1)) : '#' + room);
+  $('search-dialog').showModal();
+  $('query').focus();
+});
+$('search-close').addEventListener('click', () => $('search-dialog').close());
+$('search-dialog').addEventListener('close', clearSearch);
+$('query').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, QUERY_DELAY);
+});
+$('search-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  runSearch();
+});
+$('more-results').addEventListener('click', () => runSearch(true));
+
 $('reply-original').addEventListener('click', () => goTo(replyTo.id));
 $('reply-cancel').addEventListener('click', () => {
   setReply(null);
@@ -1781,7 +1970,7 @@ $('body').addEventListener('keydown', (event) => {
 });
 
 $('jump').addEventListener('click', scrollToEnd);
-$('older').addEventListener('click', loadOlder);
+$('older').addEventListener('click', () => loadOlder());
 $('scroll').addEventListener('scroll', () => {
   if (atEnd()) $('jump').hidden = true;
   if ($('scroll').scrollTop < 400) loadOlder();

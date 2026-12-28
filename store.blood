@@ -160,6 +160,10 @@ priv fn shown() -> sql.Query {
 pub fn add(room: str, author: str, body: str, sent_at: i64, reply_to: i64 = 0) -> Message needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT OR IGNORE INTO rooms(name) VALUES($room)".exec()?
     let id = sql"INSERT INTO messages(room, author, body, sent_at, reply_to) VALUES($room, $author, $body, $sent_at, $reply_to) RETURNING id".scalar<i64>()?
+    get(id)?
+}
+
+pub fn get(id: i64) -> Message needs { sql.Db } fails { sql.Error } {
     sql"${shown()} WHERE m.id = $id".returning_one<Message>()?
 }
 
