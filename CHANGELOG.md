@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/akanyane/bloodline/compare/v0.7.0...v0.8.0) (2026-12-28)
+
+
+### Features
+
+* add profile photos ([#17](https://github.com/akanyane/bloodline/issues/17)) ([c09ce6f](https://github.com/akanyane/bloodline/commit/c09ce6f6b0019edcef05d60f73e05aa736635646))
+
 ## [0.7.0](https://github.com/akanyane/bloodline/compare/v0.6.0...v0.7.0) (2026-12-27)
 
 
