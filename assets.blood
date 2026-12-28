@@ -148,10 +148,21 @@ pub const PAGE: str = r##"<!doctype html>
   <form id="profile-form">
     <div class="card">
       <span id="profile-avatar" aria-hidden="true"></span>
+      <canvas id="crop" width="256" height="256" tabindex="0" role="img" aria-label="New photo. Drag it or use the arrow keys to move it." hidden></canvas>
       <div>
         <h2 id="profile-title">Your profile</h2>
         <p id="profile-handle" class="handle"></p>
+        <div class="photo-actions">
+          <button id="photo-pick" type="button" class="link">Add photo</button>
+          <button id="photo-remove" type="button" class="link" hidden>Remove</button>
+        </div>
       </div>
+    </div>
+    <input id="photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" aria-label="Photo" hidden>
+    <div id="zoom-row" hidden>
+      <label for="zoom">Zoom</label>
+      <input id="zoom" type="range" min="1" max="4" step="0.01" aria-describedby="zoom-hint">
+      <small id="zoom-hint">Drag the photo to move it.</small>
     </div>
     <label for="display">Display name</label>
     <input id="display" maxlength="40" autocomplete="off" aria-describedby="display-hint">
@@ -362,7 +373,12 @@ a[aria-current] .handle { color: inherit; font-weight: 400; }
 .card { display: flex; align-items: center; gap: 1rem; }
 .card > div { min-width: 0; }
 .card h2 { overflow-wrap: anywhere; }
-.card .avatar { width: 4.5rem; height: 4.5rem; font: 600 2rem/1 var(--display); }
+.card .avatar, #crop { width: 4.5rem; height: 4.5rem; font: 600 2rem/1 var(--display); }
+#profile-form .card .avatar, #crop { width: 7rem; height: 7rem; font-size: 3rem; }
+#crop { flex: none; border-radius: 50%; cursor: grab; touch-action: none; }
+#crop:active { cursor: grabbing; }
+.photo-actions { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .6rem; }
+#zoom { display: block; padding: 0; border: 0; background: none; accent-color: var(--button); }
 #person-about { margin-top: 1.25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 dialog textarea { display: block; width: 100%; resize: vertical; }
 fieldset { margin: 1rem 0 0; padding: 0; border: 0; }
@@ -370,11 +386,12 @@ legend { padding: 0; font-weight: 600; font-size: .9375rem; }
 .swatches { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
 .swatches input { appearance: none; flex: none; width: 2.25rem; height: 2.25rem; margin: 0; padding: 0; border: 3px solid var(--bg); border-radius: 50%; background: oklch(.52 .14 var(--hue)); cursor: pointer; }
 .swatches input:checked { box-shadow: 0 0 0 3px var(--text); }
-#profile-form .link { margin-right: auto; font-size: .9375rem; }
+#profile-form .link { font-size: .9375rem; text-align: left; }
+#open-password { margin-right: auto; }
 
 /* Avatars */
-.avatar { flex: none; width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; background: oklch(.52 .14 var(--hue, 15)); }
-.online { position: relative; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.avatar { position: relative; flex: none; width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; background: oklch(.52 .14 var(--hue, 15)); }
 .online::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: .7rem; height: .7rem; border: 2px solid var(--surface); border-radius: 50%; background: #2f9e62; }
 a[aria-current] .online::after { border-color: var(--button); }
 .hue-0 { --hue: 15; } .hue-1 { --hue: 45; } .hue-2 { --hue: 265; } .hue-3 { --hue: 160; }
@@ -517,9 +534,11 @@ function slug(text) {
 
 // People. Profiles load the first time a name is shown, and then update every place that shows it.
 
-const NO_PROFILE = { display: '', about: '', color: -1 };
+const NO_PROFILE = { display: '', about: '', color: -1, photo: 0 };
 const HUES = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => 'hue-' + n);
 let profiles = new Map();
+let loads = 0;
+const latestLoad = new Map();
 
 function profileOf(name) {
   if (!profiles.has(name)) loadProfile(name);
@@ -531,11 +550,16 @@ async function loadProfile(name) {
   if (!cache.has(name)) cache.set(name, null);
   // Some messages are older than accounts, and signed with names no account can have.
   if (!/^[a-z0-9-]{2,24}$/.test(name)) return;
+  const load = ++loads;
+  latestLoad.set(name, load);
   try {
     const res = await fetch('/api/people/' + name);
     if (res.status === 404) return;
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    cache.set(name, await res.json());
+    const profile = await res.json();
+    // A slow answer can't replace a newer one.
+    if (latestLoad.get(name) !== load) return;
+    cache.set(name, profile);
     if (cache === profiles) showPerson(name);
   } catch {
     // Tries again the next time the name is shown.
@@ -566,6 +590,19 @@ function paintAvatar(node, name) {
   node.classList.add('avatar');
   paintHue(node, name);
   node.textContent = [...displayOf(name)][0].toUpperCase();
+  showPhoto(node, name);
+}
+
+// The initial stays underneath, for when the photo can't load.
+function showPhoto(node, name) {
+  const { photo } = profileOf(name);
+  if (!photo) return;
+  const image = make('img');
+  image.alt = '';
+  image.draggable = false;
+  image.addEventListener('error', () => image.remove());
+  image.src = '/api/people/' + name + '/photo?v=' + photo;
+  node.append(image);
 }
 
 function paintName(node, name) {
@@ -1302,11 +1339,89 @@ function setPasswordDone(done) {
 
 let shownPerson = '';
 
+// The new photo being placed: its picture, how far it's zoomed in, and the point at the center.
+let crop = null;
+let picking = 0;
+let dropPhoto = false;
+let dragged = { x: 0, y: 0 };
+
+function drawCrop() {
+  const canvas = $('crop');
+  const { image, zoom } = crop;
+  const side = Math.min(image.width, image.height) / zoom;
+  crop.x = Math.min(Math.max(crop.x, side / 2), image.width - side / 2);
+  crop.y = Math.min(Math.max(crop.y, side / 2), image.height - side / 2);
+  const context = canvas.getContext('2d');
+  context.imageSmoothingQuality = 'high';
+  // JPEG has no transparency, and would turn it black.
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, crop.x - side / 2, crop.y - side / 2, side, side, 0, 0, canvas.width, canvas.height);
+}
+
+// Moves the photo by a part of the circle's width.
+function moveCrop(x, y) {
+  const side = Math.min(crop.image.width, crop.image.height) / crop.zoom;
+  crop.x -= x * side;
+  crop.y -= y * side;
+  drawCrop();
+}
+
+function showCrop() {
+  const has = crop || (profileOf(me).photo && !dropPhoto);
+  $('crop').hidden = !crop;
+  $('zoom-row').hidden = !crop;
+  $('profile-avatar').hidden = !!crop;
+  $('photo-pick').textContent = has ? 'Change photo' : 'Add photo';
+  $('photo-remove').hidden = !has;
+}
+
+function clearCrop() {
+  picking++;
+  crop?.image.close();
+  crop = null;
+  $('photo-file').value = '';
+}
+
+async function pickPhoto(file) {
+  clearCrop();
+  const id = picking;
+  showText('profile-error', '');
+  $('profile-save').disabled = true;
+  try {
+    const image = await createImageBitmap(file);
+    if (id !== picking) { image.close(); return; }
+    crop = { image, zoom: 1, x: image.width / 2, y: image.height / 2 };
+    $('zoom').value = 1;
+    drawCrop();
+  } catch {
+    if (id === picking) showText('profile-error', 'Couldn’t open that image. Try a JPEG or PNG.');
+  } finally {
+    if (id === picking) {
+      $('profile-save').disabled = false;
+      showCrop();
+    }
+  }
+}
+
+// Drawing the photo again leaves out what the file says about where and when it was taken.
+async function sendPhoto() {
+  let res;
+  if (crop) {
+    const blob = await new Promise((done) => $('crop').toBlob(done, 'image/jpeg', .88));
+    res = await fetch('/api/profile/photo', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+  } else if (dropPhoto) {
+    res = await fetch('/api/profile/photo', { method: 'DELETE' });
+  }
+  return res;
+}
+
 // Shows the chosen name and color on the avatar before they're saved.
 function previewProfile() {
   const color = document.querySelector('input[name="color"]:checked');
   $('profile-avatar').className = 'avatar hue-' + color.value;
   $('profile-avatar').textContent = [...($('display').value.trim() || me)][0].toUpperCase();
+  if (!dropPhoto) showPhoto($('profile-avatar'), me);
 }
 
 function openProfile() {
@@ -1317,6 +1432,10 @@ function openProfile() {
   $('about').value = about;
   document.querySelector('input[name="color"][value="' + hueOf(me).slice(4) + '"]').checked = true;
   showText('profile-error', '');
+  clearCrop();
+  dropPhoto = false;
+  $('profile-save').disabled = false;
+  showCrop();
   previewProfile();
   $('profile-dialog').showModal();
 }
@@ -1339,6 +1458,39 @@ function openPerson(name) {
 
 $('open-profile').addEventListener('click', openProfile);
 $('profile-form').addEventListener('input', previewProfile);
+$('profile-dialog').addEventListener('close', clearCrop);
+$('photo-pick').addEventListener('click', () => $('photo-file').click());
+$('photo-file').addEventListener('change', () => {
+  if ($('photo-file').files[0]) pickPhoto($('photo-file').files[0]);
+});
+$('photo-remove').addEventListener('click', () => {
+  clearCrop();
+  dropPhoto = true;
+  $('profile-save').disabled = false;
+  showCrop();
+  previewProfile();
+  $('photo-pick').focus();
+});
+$('zoom').addEventListener('input', () => {
+  crop.zoom = Number($('zoom').value);
+  drawCrop();
+});
+$('crop').addEventListener('pointerdown', (event) => {
+  $('crop').setPointerCapture(event.pointerId);
+  dragged = { x: event.clientX, y: event.clientY };
+});
+$('crop').addEventListener('pointermove', (event) => {
+  if (!crop || !$('crop').hasPointerCapture(event.pointerId)) return;
+  const width = $('crop').clientWidth;
+  moveCrop((event.clientX - dragged.x) / width, (event.clientY - dragged.y) / width);
+  dragged = { x: event.clientX, y: event.clientY };
+});
+$('crop').addEventListener('keydown', (event) => {
+  const step = { ArrowLeft: [-.04, 0], ArrowRight: [.04, 0], ArrowUp: [0, -.04], ArrowDown: [0, .04] }[event.key];
+  if (!step || !crop) return;
+  event.preventDefault();
+  moveCrop(...step);
+});
 $('profile-close').addEventListener('click', () => $('profile-dialog').close());
 $('person-close').addEventListener('click', () => $('person-dialog').close());
 
@@ -1348,6 +1500,9 @@ $('profile-form').addEventListener('submit', async (event) => {
   showText('profile-error', '');
   try {
     const color = Number(document.querySelector('input[name="color"]:checked').value);
+    const sent = await sendPhoto();
+    if (sent?.status === 401) { showLogin(); return; }
+    if (sent && !sent.ok) throw new Error('HTTP ' + sent.status);
     const res = await post('/api/profile', { display: $('display').value, about: $('about').value, color });
     if (res.status === 401) { showLogin(); return; }
     if (!res.ok) throw new Error('HTTP ' + res.status);

@@ -33,6 +33,7 @@ Use `127.0.0.1` rather than `localhost`. Browsers send `localhost` the cookies o
 | `store.blood` | Tables and messages |
 | `rooms.blood` | Open and private rooms |
 | `profiles.blood` | Display names, texts and colors |
+| `photos.blood` | Profile photos |
 | `friends.blood` | Friend requests and private conversations |
 | `assets.blood` | The page's HTML, CSS and JavaScript |
 | `web_tests.blood` | Tests |
@@ -58,7 +59,9 @@ It prints a new random password and ends the account's sessions. If the server i
 
 ## Profiles
 
-Click your name to choose a display name, a short text and a color, or to change your password. Click someone else's name in a conversation to see their profile. Everyone with an account can see all profiles.
+Click your name to choose a display name, a short text, a color and a photo, or to change your password. Click someone else's name in a conversation to see their profile. Everyone with an account can see all profiles.
+
+The page crops and shrinks photos before sending them, which also leaves out hidden details such as where they were taken. They are stored in the same SQLite file.
 
 Usernames never change. Display names can repeat, so the `@username` stays beside them.
 

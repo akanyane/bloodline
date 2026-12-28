@@ -124,6 +124,17 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
                 );
                 """,
         },
+        sql.Migration {
+            version: 8,
+            name: "create_photos",
+            up: """
+                CREATE TABLE photos(
+                    user TEXT PRIMARY KEY NOT NULL REFERENCES users(name),
+                    bytes BLOB NOT NULL,
+                    version INTEGER NOT NULL
+                );
+                """,
+        },
     ]
     let _ = sql.migrate(migrations)?
 }
