@@ -1,0 +1,83 @@
+/// Searches one conversation, newest messages first.
+namespace bloodline.search
+
+const MAX_QUERY: u64 = 200
+/// Results in one answer.
+const PAGE: u64 = 30
+/// Messages read for one answer, so a rare word can't keep the server busy.
+const MAX_READ: u64 = 5_000
+const BATCH: i64 = 500
+
+@derive(sql.Row)
+priv struct Line {
+    id: i64,
+    body: str,
+}
+
+@derive(std.Json)
+pub struct Found {
+    pub messages: Vec<bloodline.store.Message>,
+    /// Search again before this message to go on, or 0 at the start of the conversation.
+    pub next: i64,
+}
+
+/// Lowercase and without the accents of Western European languages, so "acao" finds "Ação".
+pub fn fold(text: str) -> str {
+    let out = ""
+    for c in std.text.lower(text).chars() {
+        if c >= 0x300 && c <= 0x36f { continue }
+        let plain: u32 = if c < 0xe0 || c > 0xff {
+            c
+        } else if c <= 0xe5 {
+            0x61
+        } else if c == 0xe7 {
+            0x63
+        } else if c >= 0xe8 && c <= 0xeb {
+            0x65
+        } else if c >= 0xec && c <= 0xef {
+            0x69
+        } else if c == 0xf1 {
+            0x6e
+        } else if c >= 0xf2 && c <= 0xf6 {
+            0x6f
+        } else if c >= 0xf9 && c <= 0xfc {
+            0x75
+        } else if c == 0xfd || c == 0xff {
+            0x79
+        } else {
+            c
+        }
+        out.push_scalar(plain)
+    }
+    out
+}
+
+/// The folded words of a query. Empty when there are none, or the query is too long.
+pub fn words_of(query: str) -> Vec<str> {
+    let words: Vec<str> = []
+    if query.len() > MAX_QUERY { return words }
+    for word in fold(query).replace("\n", " ").replace("\t", " ").split(" ") { if !word.is_empty() { words.push(word.clone()) } }
+    words
+}
+
+/// Messages of `room` before `before` that have all of `words`.
+pub fn find(room: str, words: Vec<str>, before: i64) -> Found needs { sql.Db } fails { sql.Error } {
+    let messages: Vec<bloodline.store.Message> = []
+    let next = before
+    let read: u64 = 0
+    while read < MAX_READ {
+        let lines = sql"SELECT id, body FROM messages WHERE room = $room AND id < $next AND body <> '' ORDER BY id DESC LIMIT $BATCH".query_as<Line>()?
+        for line in lines {
+            next = line.id
+            let text = fold(line.body)
+            let has_all = true
+            for word in words { if !text.contains(word) { has_all = false } }
+            if !has_all { continue }
+            messages.push(bloodline.store.get(line.id)?)
+            if messages.len() == PAGE { return Found { messages, next } }
+        }
+        if lines.len().to_i64() < BATCH { return Found { messages, next: 0 } }
+        read += lines.len()
+    }
+    Found { messages, next }
+}

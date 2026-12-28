@@ -31,6 +31,7 @@ Use `127.0.0.1` rather than `localhost`. Browsers send `localhost` the cookies o
 | `web.blood` | HTTP routes and live events (SSE) |
 | `auth.blood` | Accounts, passwords and sessions |
 | `store.blood` | Tables and messages |
+| `search.blood` | Message search |
 | `rooms.blood` | Open and private rooms |
 | `profiles.blood` | Display names, texts and colors |
 | `photos.blood` | Profile photos |
@@ -68,6 +69,10 @@ Usernames never change. Display names can repeat, so the `@username` stays besid
 ## Replies
 
 Use the arrow beside a message to reply to it. The reply shows how the original starts, and clicking that goes to it, however old it is. Deleting the original also removes its text from the replies.
+
+## Search
+
+The magnifying glass at the top searches the open conversation. A message is found when it has all the words, in any order. Capital letters and the accents of Western European languages don't matter, so `acao` finds "Ação". Deleted messages are never found.
 
 ## Rooms
 
