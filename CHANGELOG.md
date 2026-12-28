@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/akanyane/bloodline/compare/v0.10.0...v0.11.0) (2026-12-28)
+
+
+### Features
+
+* add unread counts and notifications ([#23](https://github.com/akanyane/bloodline/issues/23)) ([683000a](https://github.com/akanyane/bloodline/commit/683000a6852ed09ebd39b6c4d549dabc2aeb32dc))
+
 ## [0.10.0](https://github.com/akanyane/bloodline/compare/v0.9.0...v0.10.0) (2026-12-28)
 
 
