@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/akanyane/bloodline/compare/v0.9.0...v0.10.0) (2026-12-28)
+
+
+### Features
+
+* add message search ([#21](https://github.com/akanyane/bloodline/issues/21)) ([e234012](https://github.com/akanyane/bloodline/commit/e2340128c99d779b479b52cb91b295dc003d3ddf))
+
 ## [0.9.0](https://github.com/akanyane/bloodline/compare/v0.8.0...v0.9.0) (2026-12-28)
 
 
