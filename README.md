@@ -32,6 +32,7 @@ Use `127.0.0.1` rather than `localhost`. Browsers send `localhost` the cookies o
 | `auth.blood` | Accounts, passwords and sessions |
 | `store.blood` | Tables and messages |
 | `search.blood` | Message search |
+| `reads.blood` | How far each person has read |
 | `rooms.blood` | Open and private rooms |
 | `profiles.blood` | Display names, texts and colors |
 | `photos.blood` | Profile photos |
@@ -69,6 +70,12 @@ Usernames never change. Display names can repeat, so the `@username` stays besid
 ## Replies
 
 Use the arrow beside a message to reply to it. The reply shows how the original starts, and clicking that goes to it, however old it is. Deleting the original also removes its text from the replies.
+
+## Unread messages
+
+- Rooms you've opened before and private conversations show how many messages you haven't read. The tab's title has the total.
+- When you open a conversation, a line shows where the new messages start.
+- The bell beside your name turns on notifications for private messages and replies to you, in that browser only. They show the message's text, and need Bloodline open in some tab.
 
 ## Search
 

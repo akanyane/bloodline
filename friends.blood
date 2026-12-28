@@ -101,16 +101,9 @@ pub fn unblock(me: str, name: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM blocks WHERE user = $me AND blocked = $name".exec()?
 }
 
-priv fn last_read(user: str, room: str) -> i64 needs { sql.Db } fails { sql.Error } {
-    sql"SELECT coalesce(max(message_id), 0) FROM last_read WHERE user = $user AND room = $room".scalar<i64>()?
-}
-
-/// Records that `user` has read `room` up to message `id`. False when that was already known.
-pub fn mark_read(user: str, room: str, id: i64) -> bool needs { sql.Db } fails { sql.Error } {
-    let newest = sql"SELECT coalesce(max(id), 0) FROM messages WHERE room = $room AND id <= $id".scalar<i64>()?
-    if newest <= last_read(user, room)? { return false }
-    let _ = sql"INSERT OR REPLACE INTO last_read(user, room, message_id) VALUES($user, $room, $newest)".exec()?
-    true
+/// Whether `me` blocked `name`.
+pub fn has_blocked(me: str, name: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM blocks WHERE user = $me AND blocked = $name".scalar<i64>()? > 0
 }
 
 priv fn links_of(me: str) -> Vec<Link> needs { sql.Db } fails { sql.Error } {
@@ -134,9 +127,9 @@ pub fn list(me: str, online: Vec<str>) -> Vec<Friend> needs { sql.Db } fails { s
         let seen: i64 = 0
         if link.state == "friend" {
             let room = room_of(me, link.name)
-            let mine = last_read(me, room)?
+            let mine = bloodline.reads.position(me, room)?
             unread = sql"SELECT count(*) FROM messages WHERE room = $room AND id > $mine AND author <> $me AND body <> ''".scalar<i64>()?
-            seen = last_read(link.name, room)?
+            seen = std.num.max(bloodline.reads.position(link.name, room)?, 0)
         }
         friends.push(Friend { name: link.name.clone(), state: link.state.clone(), unread, seen, online: link.state == "friend" && online.contains(link.name) })
     }

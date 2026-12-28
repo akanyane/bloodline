@@ -47,6 +47,16 @@ pub struct Draft {
     pub reply_to: i64 = 0,
 }
 
+/// Something said to one person: a private message, or a reply to them.
+@derive(std.Json)
+pub struct Alert {
+    /// The conversation, as the person who gets this names it.
+    pub room: str,
+    pub author: str,
+    pub text: str,
+    pub id: i64,
+}
+
 /// What a browser sends to log in or create an account.
 @derive(std.Json)
 pub struct Credentials {
@@ -54,7 +64,7 @@ pub struct Credentials {
     pub password: str,
 }
 
-/// A message: the last one read in a private conversation, or one that was deleted.
+/// A message: the last one read in a conversation, or one that was deleted.
 @derive(Copy, std.Json)
 pub struct MessageRef {
     pub id: i64,
@@ -154,7 +164,8 @@ priv fn sends(req: http.Request, media: str) -> bool {
 }
 
 /// Saves the message first, so everything published can also be read back from history.
-priv fn post_message(req: http.Request, room: str, author: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
+/// `friend` is the other person in a private conversation, or empty.
+priv fn post_message(req: http.Request, room: str, author: str, friend: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
     let draft = try { req.json<Draft>()? } catch { http.Answered { .. } => return refuse(422, "expected body") }
     let body = draft.body.trim()
     if body.is_empty() || body.len() > MAX_BODY { return refuse(422, "body must have 1 to $MAX_BODY bytes") }
@@ -164,8 +175,45 @@ priv fn post_message(req: http.Request, room: str, author: str) -> http.Response
         }
         let saved = bloodline.store.add(room, author, body, now_ms(), draft.reply_to)?
         let _ = http.SseHub.publish(room, http.SseFrame { event: "message", id: "${saved.id}", data: std.json.encode(saved) })
+        alert(saved, friend)?
         http.Response.json(201, saved)
     } catch { e => database_error(e) }
+}
+
+/// Tells whoever `saved` is meant for, on all their open pages.
+priv fn alert(saved: bloodline.store.Message, friend: str) needs { sql.Db, http.SseHub } fails { sql.Error } {
+    let to = if friend.is_empty() { saved.quoted_author.clone() } else { friend.clone() }
+    if to.is_empty() || to == saved.author { return }
+    // People can lose access to a room, or block someone, after writing there.
+    if friend.is_empty() && (!bloodline.rooms.may_enter(saved.room, to)? || bloodline.friends.has_blocked(to, saved.author)?) { return }
+    let room = if friend.is_empty() { saved.room.clone() } else { "@${saved.author}" }
+    let text = saved.body[0..saved.body.floor_char_boundary(std.num.min(saved.body.len(), 300))].clone()
+    let _ = http.SseHub.publish(user_topic(to), http.SseFrame { event: "alert", data: std.json.encode(Alert { room, author: saved.author.clone(), text, id: saved.id }) })
+}
+
+/// Tells everyone online who follows `room` that its unread count may have changed.
+priv fn refresh_unread(room: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let followers = try { bloodline.reads.followers(room)? } catch {
+        e => {
+            std.sys.Stdio.eprintln("bloodline: database error: $e")
+            return
+        },
+    }
+    let online = online_names(listeners)
+    for name in followers { if online.contains(name) { show_unread(name, room) } }
+}
+
+priv fn show_unread(name: str, room: str) needs { http.SseHub } {
+    let _ = http.SseHub.publish(user_topic(name), http.SseFrame { event: "unread", data: std.json.encode(Me { name: room.clone() }) })
+}
+
+/// Sending also reads the room up to that message.
+priv fn post_open(req: http.Request, room: str, me: str, listeners: std.sync.Shared<std.sync.Mutex<Vec<Listener>>>) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
+    let answer = post_message(req, room, me, "")
+    if answer.status != 201 { return answer }
+    try { let _ = bloodline.reads.mark(me, room, std.i64.MAX)? } catch { e => return database_error(e) }
+    refresh_unread(room, listeners)
+    answer
 }
 
 /// Only the author can delete a message. Every page showing the room hears about it.
@@ -386,22 +434,26 @@ priv fn remove_friend(me: str, name: str, listeners: std.sync.Shared<std.sync.Mu
     } catch { e => database_error(e) }
 }
 
-priv fn mark_read(req: http.Request, me: str, friend: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
-    let mark = try { req.json<MessageRef>()? } catch { http.Answered { .. } => return refuse(422, "expected id") }
+/// Answers with the last message read before, so the page can show where the new ones start.
+/// `friend` is the other person in a private conversation, or empty.
+priv fn mark_read(req: http.Request, room: str, me: str, friend: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Stdio } {
+    let given = try { req.json<MessageRef>()? } catch { http.Answered { .. } => return refuse(422, "expected id") }
     try {
-        if bloodline.friends.mark_read(me, bloodline.friends.room_of(me, friend), mark.id)? {
+        let mark = bloodline.reads.mark(me, room, given.id)?
+        if mark.moved && friend.is_empty() { show_unread(me, room) }
+        if mark.moved && !friend.is_empty() {
             refresh_friends(me)
             refresh_friends(friend)
         }
-        http.Response.no_content()
+        http.Response.json(200, MessageRef { id: mark.previous })
     } catch { e => database_error(e) }
 }
 
 /// Sending also reads the conversation up to that message.
 priv fn post_private(req: http.Request, me: str, friend: str) -> http.Response needs { sql.Db, http.SseHub, std.sys.Clock, std.sys.Stdio } {
     let room = bloodline.friends.room_of(me, friend)
-    let answer = post_message(req, room, me)
-    try { let _ = bloodline.friends.mark_read(me, room, std.i64.MAX)? } catch { e => return database_error(e) }
+    let answer = post_message(req, room, me, friend)
+    try { let _ = bloodline.reads.mark(me, room, std.i64.MAX)? } catch { e => return database_error(e) }
     refresh_friends(friend)
     answer
 }
@@ -559,15 +611,13 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         if meta.route_id == MEMBERS { return .Reply(list_members(target)) }
         if meta.route_id == ADD_MEMBER { return .Reply(add_member(req, target, name)) }
         if meta.route_id == REMOVE_MEMBER { return .Reply(remove_member(target, name, req.param(1) ?? "", listeners)) }
-        if meta.route_id == MARK_READ {
-            return .Reply(if is_private { mark_read(req, name, friend) } else { http.Response.status_json(404) })
-        }
         if meta.route_id == POST_MESSAGE && is_private { return .Reply(post_private(req, name, friend)) }
         let room = if is_private { bloodline.friends.room_of(name, friend) } else { target.clone() }
+        if meta.route_id == MARK_READ { return .Reply(mark_read(req, room, name, friend)) }
         if meta.route_id == DELETE_MESSAGE {
             let answer = delete_message(room, req.param(1) ?? "", name)
-            // The friend's unread count may have changed.
-            if is_private { refresh_friends(friend) }
+            // Someone's unread count may have changed.
+            if is_private { refresh_friends(friend) } else { refresh_unread(room, listeners) }
             return .Reply(answer)
         }
         if meta.route_id == TYPING {
@@ -575,7 +625,7 @@ pub layer Chat.Live(cost: bloodline.auth.Cost): http.Exchange needs { sql.Db, ht
         }
         if meta.route_id == SEARCH { return .Reply(search(req, room)) }
         if meta.route_id == HISTORY { return .Reply(history(req, room)) }
-        if meta.route_id == POST_MESSAGE { return .Reply(post_message(req, room, name)) }
+        if meta.route_id == POST_MESSAGE { return .Reply(post_open(req, room, name, listeners)) }
         if !http.SseHub.subscribe(meta.conn_id, room) || !http.SseHub.subscribe(meta.conn_id, user_topic(name)) { return .Reply(http.Response.status_json(503)) }
         let is_first = !online_names(listeners).contains(name)
         let listener = Listener { conn: meta.conn_id, user: name.clone(), session: bloodline.auth.token_hash(token ?? ""), room }
