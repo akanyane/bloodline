@@ -1,0 +1,36 @@
+/// How far each person has read each conversation.
+namespace bloodline.reads
+
+@derive(Copy, Eq, Show)
+pub struct Mark {
+    /// The last message read before this, or -1 on the first visit.
+    pub previous: i64,
+    pub moved: bool,
+}
+
+@derive(sql.Row)
+priv struct Name {
+    name: str,
+}
+
+/// The last message of `room` that `user` read, or -1 when they never opened it.
+pub fn position(user: str, room: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT coalesce(max(message_id), -1) FROM last_read WHERE user = $user AND room = $room".scalar<i64>()?
+}
+
+/// Records that `user` has read `room` up to message `id`. Rooms that don't exist yet aren't recorded.
+pub fn mark(user: str, room: str, id: i64) -> Mark needs { sql.Db } fails { sql.Error } {
+    let previous = position(user, room)?
+    let newest = sql"SELECT coalesce(max(id), 0) FROM messages WHERE room = $room AND id <= $id".scalar<i64>()?
+    let exists = sql"SELECT count(*) FROM rooms WHERE name = $room".scalar<i64>()? > 0
+    if newest <= previous || !exists { return Mark { previous, moved: false } }
+    let _ = sql"INSERT OR REPLACE INTO last_read(user, room, message_id) VALUES($user, $room, $newest)".exec()?
+    Mark { previous, moved: true }
+}
+
+/// Everyone who counts the unread messages of `room`: whoever opened it before, and its members.
+pub fn followers(room: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let names: Vec<str> = []
+    for n in sql"SELECT user AS name FROM last_read WHERE room = $room UNION SELECT user AS name FROM members WHERE room = $room".query_as<Name>()? { names.push(n.name.clone()) }
+    names
+}

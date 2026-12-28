@@ -222,7 +222,7 @@ test "friends talk in private, and nobody else gets in" {
         assert friends_of(server, ana)? == [bloodline.friends.Friend { name: "bia", state: "friend", unread: 1, seen: saved.id, online: false }]
         assert friends_of(server, bia)? == [bloodline.friends.Friend { name: "ana", state: "friend", unread: 0, seen: 0, online: false }]
         assert std.bytes.to_str(read(server, "/api/rooms/@bia/messages", ana).body)?.contains("hi")
-        assert send(server, "/api/rooms/@bia/read", ana, "{\"id\":${saved.id}}").status == 204
+        assert send(server, "/api/rooms/@bia/read", ana, "{\"id\":${saved.id}}").status == 200
         assert friends_of(server, ana)?[0].unread == 0
         assert friends_of(server, bia)?[0].seen == saved.id
 
@@ -616,6 +616,99 @@ test "a long search goes on from where it stopped" {
         assert rest.messages == [first] && rest.next == 0
         let page = bloodline.search.find("general", ["hay"], std.i64.MAX)?
         assert page.messages.len() == 30 && page.next == page.messages[29].id
+    }
+}
+
+priv fn unread_in(server: http.TestServer, room: str, cookie: str) -> i64 needs { http.Exchange } fails { std.json.Bad, std.Malformed } {
+    for r in std.json.decode<Vec<bloodline.rooms.Room>>(std.bytes.to_str(read(server, "/api/rooms", cookie).body)?)? { if r.name == room { return r.unread } }
+    -1
+}
+
+priv fn events_for(page: http.ConnId) -> Vec<str> needs { http.SseHub } {
+    let events: Vec<str> = []
+    for d in http.SseHub.drain_pending() { if d.conn == page { events.push("${d.frame.event} ${d.frame.data}") } }
+    events
+}
+
+test "rooms count unread messages once someone has opened them" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let hi = "{\"body\":\"hi\"}"
+        let first = message_of(send(server, "/api/rooms/general/messages", ana, hi))?
+        assert unread_in(server, "general", bia)? == 0
+        assert std.bytes.to_str(send(server, "/api/rooms/general/read", bia, "{\"id\":${first.id}}").body)? == "{\"id\":-1}"
+
+        let second = message_of(send(server, "/api/rooms/general/messages", ana, hi))?
+        let third = message_of(send(server, "/api/rooms/general/messages", ana, hi))?
+        assert unread_in(server, "general", bia)? == 2
+        assert unread_in(server, "general", ana)? == 0
+        assert remove(server, "/api/rooms/general/messages/${second.id}", ana) == 204
+        assert unread_in(server, "general", bia)? == 1
+        assert std.bytes.to_str(send(server, "/api/rooms/general/read", bia, "{\"id\":${third.id}}").body)? == "{\"id\":${first.id}}"
+        assert unread_in(server, "general", bia)? == 0
+
+        // Reading a room that doesn't exist leaves nothing behind.
+        assert send(server, "/api/rooms/nowhere/read", bia, "{\"id\":0}").status == 200
+        assert bloodline.reads.position("bia", "nowhere")? == -1
+
+        // Leaving a private room and coming back starts over.
+        assert send(server, "/api/friends", ana, "{\"name\":\"bia\"}").status == 204
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+        assert send(server, "/api/rooms", ana, "{\"name\":\"den\"}").status < 300
+        assert send(server, "/api/rooms/den/messages", ana, hi).status == 201
+        assert send(server, "/api/rooms/den/read", bia, "{\"id\":9}").status == 403
+        assert send(server, "/api/rooms/den/members", ana, "{\"name\":\"bia\"}").status < 300
+        assert unread_in(server, "den", bia)? == 1
+        assert send(server, "/api/rooms/den/read", bia, "{\"id\":99}").status == 200
+        assert remove(server, "/api/rooms/den/members/bia", bia) < 300
+        assert bloodline.reads.position("bia", "den")? == -1
+    }
+}
+
+test "private messages and replies alert the person they're for" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let page = http.ConnId { slot: 91, gen: 1 }
+        assert http.SseHub.subscribe(page, "~ana")
+        let first = message_of(send(server, "/api/rooms/general/messages", ana, "{\"body\":\"Tea?\"}"))?
+        let answer = "{\"body\":\"Yes\",\"reply_to\":${first.id}}"
+        assert events_for(page).is_empty()
+
+        let reply = message_of(send(server, "/api/rooms/general/messages", bia, answer))?
+        assert events_for(page) == ["alert {\"room\":\"general\",\"author\":\"bia\",\"text\":\"Yes\",\"id\":${reply.id}}"]
+        assert send(server, "/api/rooms/general/messages", bia, "{\"body\":\"hi all\"}").status == 201
+        assert send(server, "/api/rooms/general/messages", ana, answer).status == 201
+        assert events_for(page).is_empty()
+
+        assert send(server, "/api/friends", ana, "{\"name\":\"bia\"}").status == 204
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+        let _ = http.SseHub.drain_pending()
+        let secret = message_of(send(server, "/api/rooms/@ana/messages", bia, "{\"body\":\"psst\"}"))?
+        assert events_for(page).contains("alert {\"room\":\"@bia\",\"author\":\"bia\",\"text\":\"psst\",\"id\":${secret.id}}")
+
+        assert send(server, "/api/blocks", ana, "{\"name\":\"bia\"}").status == 204
+        let _ = http.SseHub.drain_pending()
+        assert send(server, "/api/rooms/general/messages", bia, answer).status == 201
+        assert events_for(page).is_empty()
+
+        // Someone removed from a private room doesn't hear what's said there afterwards.
+        assert send(server, "/api/blocks", bia, "{\"name\":\"nobody\"}").status == 404
+        assert remove(server, "/api/blocks/bia", ana) == 204
+        assert send(server, "/api/friends", ana, "{\"name\":\"bia\"}").status == 204
+        assert send(server, "/api/friends", bia, "{\"name\":\"ana\"}").status == 204
+        assert send(server, "/api/rooms", bia, "{\"name\":\"den\"}").status < 300
+        assert send(server, "/api/rooms/den/members", bia, "{\"name\":\"ana\"}").status < 300
+        let inside = message_of(send(server, "/api/rooms/den/messages", ana, "{\"body\":\"bye\"}"))?
+        assert remove(server, "/api/rooms/den/members/ana", ana) < 300
+        let _ = http.SseHub.drain_pending()
+        assert send(server, "/api/rooms/den/messages", bia, "{\"body\":\"gone?\",\"reply_to\":${inside.id}}").status == 201
+        assert events_for(page).is_empty()
     }
 }
 

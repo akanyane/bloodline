@@ -147,6 +147,12 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
             name: "add_replies",
             up: "ALTER TABLE messages ADD COLUMN reply_to INTEGER NOT NULL DEFAULT 0;",
         },
+        // Members start with nothing unread: what they read before wasn't recorded.
+        sql.Migration {
+            version: 10,
+            name: "count_unread_in_rooms",
+            up: "INSERT OR IGNORE INTO last_read(user, room, message_id) SELECT m.user, m.room, (SELECT coalesce(max(id), 0) FROM messages WHERE room = m.room) FROM members m;",
+        },
     ]
     let _ = sql.migrate(migrations)?
 }

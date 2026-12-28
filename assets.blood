@@ -87,10 +87,14 @@ pub const PAGE: str = r##"<!doctype html>
       </form>
       <p id="friend-note" class="note" role="status" hidden></p>
     </div>
+    <p id="notify-note" class="note" role="status" hidden></p>
     <div class="account">
       <button id="open-profile" type="button" aria-label="Edit your profile" title="Edit your profile">
         <span id="my-avatar" aria-hidden="true"></span>
         <span class="who"><strong id="me"></strong><small id="my-handle"></small></span>
+      </button>
+      <button id="notify" type="button" class="icon" aria-pressed="false" aria-label="Notifications" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 1H4zM10 21h4"/><path class="slash" d="M4 4l16 16"/></svg>
       </button>
       <button id="logout" type="button" class="icon" aria-label="Log out" title="Log out">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg>
@@ -353,6 +357,7 @@ dialog .error, #password-done { margin-top: 1rem; }
 .lists { flex: 1; min-height: 0; overflow-y: auto; }
 #friends { list-style: none; margin: 0; padding: 0; }
 #rooms a, #friends a { display: flex; align-items: center; gap: .5rem; margin-bottom: 2px; padding: .45rem .75rem; border-radius: .6rem; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+#rooms a .count { margin-left: auto; }
 #rooms a::before { content: "#"; color: var(--muted); }
 #rooms a:hover, #friends a:hover { background: var(--hover); }
 #rooms a[aria-current], #friends a[aria-current] { background: var(--button); color: var(--on-button); font-weight: 600; }
@@ -386,7 +391,8 @@ dialog .error, #password-done { margin-top: 1rem; }
 dialog h3 { margin: 1.25rem 0 0; font-size: 1rem; }
 #invite p { color: var(--muted); font-size: .9375rem; }
 .note { padding: .4rem .75rem; color: var(--muted); font-size: .875rem; }
-.account { display: flex; align-items: center; gap: .65rem; padding: .75rem 0 0 .25rem; border-top: 1px solid var(--line); }
+#notify[aria-pressed="true"] .slash { display: none; }
+.account { display: flex; align-items: center; gap: .25rem; padding: .75rem 0 0 .25rem; border-top: 1px solid var(--line); }
 #open-profile { flex: 1; min-width: 0; display: flex; align-items: center; gap: .65rem; padding: .35rem .5rem .35rem .25rem; border-radius: .6rem; text-align: left; }
 #open-profile:hover { background: var(--hover); }
 #open-profile .who { min-width: 0; line-height: 1.25; }
@@ -452,6 +458,8 @@ header h1 { min-width: 0; font: 600 1.875rem/1.2 var(--display); overflow: hidde
 #messages li.next::after { content: ""; position: absolute; left: calc(1.25rem - 4.5px); top: .75rem; width: 9px; height: 9px; border-radius: 50%; background: var(--strand); box-shadow: 0 0 0 3px var(--bg); }
 #messages li.day { padding: 1.5rem 0 .5rem 3.75rem; color: var(--text); font: 600 1.125rem/1.4 var(--display); }
 #messages li.day::after { content: ""; box-sizing: border-box; position: absolute; left: calc(1.25rem - 8px); top: 1.8rem; width: 16px; height: 16px; border: 3px solid var(--thread); border-radius: 50%; background: var(--bg); }
+#messages li.unread { display: flex; align-items: center; gap: .75rem; padding: .75rem 0 .25rem 3.75rem; color: var(--accent); font-size: .875rem; font-weight: 600; }
+#messages li.unread::after { content: ""; flex: 1; height: 1px; background: var(--accent); opacity: .5; }
 #messages .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; }
 #messages .author { min-width: 0; padding: 0; font-weight: 600; text-align: left; overflow-wrap: anywhere; color: light-dark(oklch(.45 .13 var(--hue)), oklch(.8 .1 var(--hue))); }
 #messages .author:hover { text-decoration: underline; text-underline-offset: .2em; }
@@ -575,6 +583,11 @@ let leaving = '';
 let friends = [];
 let friendsAsked = 0;
 let presenceTimer = 0;
+let unreadTimer = 0;
+// The last message read before this visit, when newer ones are marked as new, or -1.
+let unreadFrom = -1;
+// A message to go to once its conversation opens.
+let goal = null;
 let typingTimer = 0;
 let typingSent = 0;
 let stream = null;
@@ -748,6 +761,7 @@ function roomFromAddress() {
 
 function clearMessages() {
   lastId = 0;
+  unreadFrom = -1;
   firstMessage = null;
   lastMessage = null;
   loadingOlder = false;
@@ -1084,11 +1098,15 @@ function render(message, before, live) {
   if (!isErased(message)) line.append(replyButton(message));
   line.append(stamp(message, sent, item));
   item.append(line);
-  return newDay ? [make('li', 'day', dayName(sent)), item] : [item];
+  const items = [item];
+  if (unreadFrom >= 0 && before && before.id <= unreadFrom && message.id > unreadFrom) items.unshift(unreadLine());
+  if (newDay) items.unshift(make('li', 'day', dayName(sent)));
+  return items;
 }
 
 function add(message, live) {
   if (message.id <= lastId) return;
+  if (live && message.author === me) placeUnreadLine(-1);
   const follow = atEnd();
   $('messages').append(...render(message, lastMessage, live));
   lastId = message.id;
@@ -1164,17 +1182,50 @@ async function loadRooms() {
   const list = await getJson('/api/rooms');
   if (asked !== roomsAsked || !me) return;
   rooms = list;
-  const shown = isPrivate() || list.some((r) => r.name === room) ? list : [...list, { name: room, owner: '' }];
+  drawRooms();
+  showPresence();
+  if ($('members-dialog').open) await loadMembers();
+}
+
+// Whether this conversation is on screen, so nothing in it counts as unread.
+function isShown(name) {
+  return room === name && !document.hidden;
+}
+
+function countBadge(unread) {
+  const count = make('span', 'count', unread > 99 ? '99+' : unread);
+  count.setAttribute('aria-label', unread + ' unread');
+  return count;
+}
+
+// Puts the number of unread messages in the tab's title, and a dot on the menu.
+function showTotal() {
+  const inRooms = rooms.filter((r) => !isShown(r.name)).reduce((sum, r) => sum + r.unread, 0);
+  const inPrivate = friends.filter((f) => !isShown('@' + f.name)).reduce((sum, f) => sum + f.unread, 0);
+  const total = inRooms + inPrivate;
+  const name = isPrivate() ? displayOf(room.slice(1)) : '#' + room;
+  document.title = (total ? '(' + total + ') ' : '') + name + ' · Bloodline';
+  $('menu').toggleAttribute('data-alert', total > 0 || friends.some((f) => f.state === 'received'));
+}
+
+function drawRooms() {
+  const shown = isPrivate() || rooms.some((r) => r.name === room) ? rooms : [...rooms, { name: room, owner: '', unread: 0 }];
   $('rooms').replaceChildren(...shown.map((r) => {
     const link = make('a', r.owner ? 'locked' : '');
     link.href = '#' + r.name;
     if (r.owner) link.append(lockIcon());
     link.append(r.name);
     if (r.name === room) link.setAttribute('aria-current', 'page');
+    if (r.unread && !isShown(r.name)) link.append(countBadge(r.unread));
     return link;
   }));
-  showPresence();
-  if ($('members-dialog').open) await loadMembers();
+  showTotal();
+}
+
+function unreadChanged(name) {
+  if (isShown(name)) return;
+  clearTimeout(unreadTimer);
+  unreadTimer = setTimeout(() => { if (me) loadRooms().catch(() => {}); }, 300);
 }
 
 // The private room that's open, if one is.
@@ -1291,11 +1342,7 @@ function friendItem(friend) {
     }
     const open = room === '@' + friend.name;
     if (open) link.setAttribute('aria-current', 'page');
-    if (friend.unread && !(open && !document.hidden)) {
-      const count = make('span', 'count', friend.unread > 99 ? '99+' : friend.unread);
-      count.setAttribute('aria-label', friend.unread + ' unread');
-      link.append(count);
-    }
+    if (friend.unread && !isShown('@' + friend.name)) link.append(countBadge(friend.unread));
     item.append(link);
     return item;
   }
@@ -1323,7 +1370,7 @@ async function loadFriends() {
   const order = { received: 0, friend: 1, sent: 2, blocked: 3 };
   list.sort((a, b) => order[a.state] - order[b.state]);
   $('friends').replaceChildren(...list.map(friendItem));
-  $('menu').toggleAttribute('data-alert', list.some((f) => f.state === 'received' || (f.unread && room !== '@' + f.name)));
+  showTotal();
   showSeen();
   showPresence();
 }
@@ -1360,9 +1407,101 @@ function showSeen() {
   }
 }
 
-function markRead() {
-  if (!isPrivate() || document.hidden || !lastMessage || lastMessage.author === me) return;
-  post('/api/rooms/' + room + '/read', { id: lastId }).catch(() => {});
+// Tells the server what's been read. With `place`, also marks where the new messages start.
+async function markRead(place = false) {
+  if (document.hidden || (!place && lastMessage?.author === me)) return;
+  const id = visit;
+  try {
+    const res = await post('/api/rooms/' + room + '/read', { id: lastId });
+    if (!res.ok || !place) return;
+    const previous = (await res.json()).id;
+    if (id === visit) placeUnreadLine(previous);
+  } catch {
+    // The next message tries again.
+  }
+}
+
+function unreadLine() {
+  return make('li', 'unread', 'New messages');
+}
+
+// Draws the line above the first message after `previous`, and brings it into view.
+function placeUnreadLine(previous) {
+  $('messages').querySelector('.unread')?.remove();
+  unreadFrom = -1;
+  if (previous < 0) return;
+  const first = [...$('messages').querySelectorAll('li[data-id]')].find((item) => Number(item.dataset.id) > previous);
+  if (!first) return;
+  unreadFrom = previous;
+  // Older messages draw the line themselves when they load.
+  if (Number(first.dataset.id) === firstMessage.id) return;
+  const line = unreadLine();
+  const follow = atEnd();
+  first.before(line);
+  if (follow) scrollToEnd();
+  if (line.getBoundingClientRect().top < $('scroll').getBoundingClientRect().top) line.scrollIntoView({ block: 'start' });
+  $('jump').hidden = atEnd();
+}
+
+// Notifications
+
+const tabs = new BroadcastChannel('bloodline');
+const seenElsewhere = new Set();
+tabs.onmessage = (event) => seenElsewhere.add(event.data);
+
+function canNotify() {
+  return 'Notification' in window && Notification.permission === 'granted' && localStorage.getItem('bloodline.notify.' + me) === 'on';
+}
+
+function showNotify() {
+  const on = canNotify();
+  $('notify').hidden = !('Notification' in window);
+  $('notify').setAttribute('aria-pressed', String(on));
+  $('notify').title = on ? 'Turn off notifications' : 'Turn on notifications';
+}
+
+async function toggleNotify() {
+  const key = 'bloodline.notify.' + me;
+  showText('notify-note', '');
+  if (canNotify()) {
+    localStorage.removeItem(key);
+  } else if (await Notification.requestPermission() !== 'granted') {
+    showText('notify-note', 'Your browser is blocking notifications. Allow them for this page in its settings.');
+  } else {
+    try {
+      new Notification('Notifications are on', { body: 'You’ll hear about private messages and replies while Bloodline is open.' });
+      localStorage.setItem(key, 'on');
+    } catch {
+      // Some phones only allow notifications from installed apps.
+      showText('notify-note', 'This browser can’t show notifications from a page.');
+    }
+  }
+  showNotify();
+}
+
+// Shows a private message or a reply, unless some tab of Bloodline is being used.
+async function notify(alert) {
+  if (document.hasFocus()) {
+    tabs.postMessage(alert.id);
+    return;
+  }
+  if (!canNotify()) return;
+  const name = me;
+  await new Promise((done) => setTimeout(done, 400));
+  if (seenElsewhere.delete(alert.id) || me !== name) return;
+  const title = displayOf(alert.author) + (alert.room.startsWith('@') ? '' : ' replied in #' + alert.room);
+  // Tabs share the tag, so the same message shows once.
+  const shown = new Notification(title, { body: alert.text, tag: 'message-' + alert.id, icon: '/icon.svg' });
+  shown.addEventListener('click', () => {
+    window.focus();
+    shown.close();
+    if (me !== name) return;
+    if (room === alert.room) goTo(alert.id);
+    else {
+      goal = alert;
+      location.hash = alert.room;
+    }
+  });
 }
 
 function block(name) {
@@ -1419,7 +1558,12 @@ async function catchUp(id, held) {
   if (id !== visit) return;
   held.splice(0).forEach((show) => show());
   $('empty').hidden = lastId !== 0;
-  markRead();
+  markRead(true).then(() => {
+    if (id !== visit || goal?.room !== room) return;
+    const found = goal.id;
+    goal = null;
+    goTo(found);
+  });
   loadFriends().catch(() => {});
 }
 
@@ -1431,7 +1575,7 @@ function showHeading() {
   $('title-avatar').hidden = !isPrivate();
   showPresence();
   $('body').placeholder = 'Message ' + name;
-  document.title = name + ' · Bloodline';
+  showTotal();
   $('empty-text').textContent = isPrivate() ? 'Only you and ' + name + ' are in this conversation.' : 'Say something and start this room’s line.';
 }
 
@@ -1445,6 +1589,7 @@ function enter() {
     $('search-dialog').close();
   }
   room = next;
+  if (goal?.room !== next) goal = null;
   const id = ++visit;
   stream?.close();
   clearMessages();
@@ -1497,6 +1642,8 @@ function enter() {
     if (name !== me) showTyping(name);
   });
   source.addEventListener('profile', (event) => loadProfile(JSON.parse(event.data).name));
+  source.addEventListener('unread', (event) => unreadChanged(JSON.parse(event.data).name));
+  source.addEventListener('alert', (event) => notify(JSON.parse(event.data)));
   source.addEventListener('presence', presenceChanged);
   source.addEventListener('friends', () => loadFriends().catch(() => {}));
   // The server stopped this stream, so the conversation can't stay open.
@@ -1549,6 +1696,8 @@ function showLogin() {
   rooms = [];
   $('rooms').replaceChildren();
   showText('room-note', '');
+  showText('notify-note', '');
+  goal = null;
   visit += 1;
   stream?.close();
   me = '';
@@ -1572,6 +1721,7 @@ function showChat(name) {
   paintName($('me'), name);
   paintHandle($('my-handle'), name);
   paintAvatar($('my-avatar'), name);
+  showNotify();
   $('welcome').hidden = true;
   $('chat').hidden = false;
   enter();
@@ -1903,7 +2053,14 @@ $('unfriend').addEventListener('click', () => {
 
 $('block').addEventListener('click', () => block(room.slice(1)));
 
-document.addEventListener('visibilitychange', markRead);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !me) return;
+  markRead(true);
+  drawRooms();
+  loadRooms().catch(() => {});
+});
+
+$('notify').addEventListener('click', toggleNotify);
 
 $('composer').addEventListener('submit', async (event) => {
   event.preventDefault();

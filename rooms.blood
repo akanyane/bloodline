@@ -16,6 +16,8 @@ pub struct Room {
     /// Who runs a private room. Empty for open rooms.
     pub owner: str,
     pub messages: i64,
+    /// Always 0 in open rooms the person never opened.
+    pub unread: i64,
 }
 
 @derive(sql.Row)
@@ -26,7 +28,7 @@ priv struct Name {
 /// The open rooms and the private ones `user` belongs to. Conversations between friends start
 /// with `@` and stay out.
 pub fn list(user: str) -> Vec<Room> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT r.name AS name, coalesce(p.owner, '') AS owner, (SELECT count(*) FROM messages m WHERE m.room = r.name) AS messages FROM rooms r LEFT JOIN private_rooms p ON p.room = r.name WHERE r.name NOT LIKE '@%' AND (p.room IS NULL OR r.name IN (SELECT room FROM members WHERE user = $user)) ORDER BY r.name".query_as<Room>()?
+    sql"SELECT r.name AS name, coalesce(p.owner, '') AS owner, (SELECT count(*) FROM messages m WHERE m.room = r.name) AS messages, CASE WHEN l.room IS NULL AND p.room IS NULL THEN 0 ELSE (SELECT count(*) FROM messages m WHERE m.room = r.name AND m.id > coalesce(l.message_id, 0) AND m.author <> $user AND m.body <> '') END AS unread FROM rooms r LEFT JOIN private_rooms p ON p.room = r.name LEFT JOIN last_read l ON l.room = r.name AND l.user = $user WHERE r.name NOT LIKE '@%' AND (p.room IS NULL OR r.name IN (SELECT room FROM members WHERE user = $user)) ORDER BY r.name".query_as<Room>()?
 }
 
 /// The owner of a private room, or `None` for an open one.
@@ -79,6 +81,7 @@ pub fn remove_member(room: str, me: str, user: str) needs { sql.Db } fails { sql
     for name in members(room)? { if name != user { left.push(name.clone()) } }
     sql.tx_write(|mut tx: sql.Tx| {
         let _ = tx.exec(sql"DELETE FROM members WHERE room = $room AND user = $user")?
+        let _ = tx.exec(sql"DELETE FROM last_read WHERE room = $room AND user = $user")?
         if left.is_empty() {
             let _ = tx.exec(sql"DELETE FROM messages WHERE room = $room")?
             let _ = tx.exec(sql"DELETE FROM private_rooms WHERE room = $room")?
