@@ -134,6 +134,13 @@ pub const PAGE: str = r##"<!doctype html>
       <button id="jump" type="button" hidden>New messages</button>
       <p id="error" class="error" role="alert" hidden></p>
       <p id="typing" aria-live="polite"></p>
+      <div id="replying" hidden>
+        <span>Replying to</span>
+        <button id="reply-original" type="button" class="quote"></button>
+        <button id="reply-cancel" type="button" class="icon" aria-label="Cancel reply" title="Cancel reply">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
       <form id="composer">
         <textarea id="body" rows="1" maxlength="1000" aria-label="Message" required></textarea>
         <button class="icon send" aria-label="Send" title="Send">
@@ -432,7 +439,23 @@ header h1 { min-width: 0; font: 600 1.875rem/1.2 var(--display); overflow: hidde
 #messages .avatar { cursor: pointer; }
 #messages .mine .line { margin-left: -.7rem; padding: .3rem .7rem; border-radius: .6rem; background: var(--mine); }
 #messages .line { display: flex; align-items: baseline; gap: 1rem; }
-#messages p { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.words { flex: 1; min-width: 0; }
+.quote { display: block; max-width: 100%; margin: .1rem 0 .3rem; padding: .1rem .6rem; border-left: 3px solid oklch(.6 .13 var(--hue)); border-radius: .2rem; color: var(--muted); font-size: .875rem; line-height: 1.4; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote:hover { background: var(--hover); }
+.quote strong { margin-right: .5rem; color: light-dark(oklch(.45 .13 var(--hue)), oklch(.8 .1 var(--hue))); }
+.reply { flex: none; align-self: flex-start; display: grid; place-items: center; width: 1.75rem; height: 1.5rem; margin-right: -.75rem; border-radius: .35rem; color: var(--muted); }
+.reply svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.reply:hover { background: var(--hover); color: var(--text); }
+@media (hover: hover) {
+  .reply { opacity: 0; }
+  #messages li:hover .reply, .reply:focus-visible { opacity: 1; }
+}
+#messages li.found .line { animation: found 2s ease-out; }
+@keyframes found { 0%, 40% { background: light-dark(#f6d3d3, #55232d); } }
+#replying { display: flex; align-items: center; gap: .5rem; width: 100%; max-width: 50rem; margin: 0 auto .4rem; padding-left: 1rem; }
+#replying > span { flex: none; color: var(--muted); font-size: .875rem; }
+#replying .quote { flex: 1; min-width: 0; margin: 0; }
+#messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .stamp { flex: none; display: flex; gap: .4rem; padding: .1rem .3rem; margin-right: -.3rem; border-radius: .35rem; color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
 .stamp:hover { background: var(--hover); color: var(--text); }
 .sent::before { content: "\2713"; margin-right: .2rem; }
@@ -486,7 +509,7 @@ header h1 { min-width: 0; font: 600 1.875rem/1.2 var(--display); overflow: hidde
   .icon, .small, .primary, .quiet, .lists a, .stamp { transition: background-color .15s, color .15s; }
 }
 @keyframes grow { from { stroke-dashoffset: 1; } }
-@media (prefers-reduced-motion: reduce) { #messages li.new { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #messages li.new { animation: none; } #messages li.found .line { animation-timing-function: step-end; } }
 "##
 
 pub const SCRIPT: str = r##"'use strict';
@@ -726,13 +749,77 @@ function isErased(message) {
 
 function erase(id) {
   erased.add(id);
+  for (const quote of document.querySelectorAll('.quote[data-original="' + id + '"]')) blankQuote(quote);
+  if (replyTo?.id === id) setReply(null);
   const item = $('messages').querySelector('li[data-id="' + id + '"]');
   if (!item) return;
   const follow = atEnd();
   item.querySelector('p').replaceWith(make('p', 'gone', GONE));
+  item.querySelector('.reply')?.remove();
   item.querySelector('.sent')?.remove();
   item.querySelector('.details .link')?.remove();
   if (follow) scrollToEnd();
+}
+
+// Replies
+
+let replyTo = null;
+
+function blankQuote(node) {
+  node.replaceChildren(make('span', 'gone', GONE));
+}
+
+// Shows who wrote message `id` and how it starts.
+function fillQuote(node, id, author, text) {
+  node.dataset.original = id;
+  paintHue(node, author);
+  if (!text || erased.has(id)) blankQuote(node);
+  else node.replaceChildren(named('strong', '', author), text);
+}
+
+function setReply(message) {
+  replyTo = message;
+  $('replying').hidden = !message;
+  if (message) fillQuote($('reply-original'), message.id, message.author, message.body.slice(0, 160));
+}
+
+function replyButton(message) {
+  const button = make('button', 'reply');
+  button.type = 'button';
+  button.title = 'Reply';
+  button.setAttribute('aria-label', 'Reply to ' + message.author);
+  button.append(icon('M9 7L4 12l5 5M4 12h10a6 6 0 0 1 6 6v1'));
+  button.addEventListener('click', () => {
+    const follow = atEnd();
+    setReply(message);
+    $('body').focus();
+    if (follow) scrollToEnd();
+  });
+  return button;
+}
+
+function itemOf(id) {
+  return $('messages').querySelector('li[data-id="' + id + '"]');
+}
+
+// Goes to a message, loading older ones until it's found.
+async function goTo(id) {
+  const from = visit;
+  while (!itemOf(id) && !$('older').hidden) {
+    const first = firstMessage.id;
+    const waiting = loadingOlder;
+    if (waiting) await new Promise((done) => setTimeout(done, 100)); else await loadOlder();
+    if (from !== visit) return;
+    if (!waiting && firstMessage.id === first && !$('older').hidden) break;
+  }
+  const item = itemOf(id);
+  if (!item) { showText('error', 'Couldn’t load that message. Try again.'); return; }
+  item.scrollIntoView({ block: 'center' });
+  item.classList.remove('new', 'found');
+  void item.offsetWidth;
+  item.classList.add('found');
+  item.tabIndex = -1;
+  item.focus({ preventScroll: true });
 }
 
 async function deleteMessage(id) {
@@ -759,6 +846,8 @@ async function catchUpDeleted(id) {
     const page = await getJson('/api/rooms/' + room + '/messages?before=' + before);
     if (id !== visit || !page.length) return;
     page.filter((m) => !m.body).forEach((m) => erase(m.id));
+    // The original of a reply may be older than everything shown.
+    page.filter((m) => m.reply_to && !m.quoted).forEach((m) => erase(m.reply_to));
     before = page[0].id;
   }
 }
@@ -822,7 +911,18 @@ function render(message, before, live) {
   }
   const line = make('div', 'line');
   item.dataset.id = message.id;
-  line.append(isErased(message) ? make('p', 'gone', GONE) : make('p', '', message.body), stamp(message, sent, item));
+  const words = make('div', 'words');
+  if (message.reply_to) {
+    const quote = make('button', 'quote');
+    quote.type = 'button';
+    fillQuote(quote, message.reply_to, message.quoted_author, message.quoted);
+    quote.addEventListener('click', () => goTo(message.reply_to));
+    words.append(quote);
+  }
+  words.append(isErased(message) ? make('p', 'gone', GONE) : make('p', '', message.body));
+  line.append(words);
+  if (!isErased(message)) line.append(replyButton(message));
+  line.append(stamp(message, sent, item));
   item.append(line);
   return newDay ? [make('li', 'day', dayName(sent)), item] : [item];
 }
@@ -870,14 +970,21 @@ async function loadOlder() {
   }
 }
 
-function lockIcon() {
+function icon(shape) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', shape);
+  svg.append(path);
+  return svg;
+}
+
+function lockIcon() {
+  const svg = icon('M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4');
+  svg.removeAttribute('aria-hidden');
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', 'Private');
-  path.setAttribute('d', 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4');
-  svg.append(path);
   return svg;
 }
 
@@ -1161,8 +1268,9 @@ function enter() {
   const next = roomFromAddress();
   if (next !== room) {
     // Each conversation keeps its own draft, so private words don't follow you into a room.
-    drafts.set(room, $('body').value);
-    $('body').value = drafts.get(next) || '';
+    drafts.set(room, { text: $('body').value, reply: replyTo });
+    $('body').value = drafts.get(next)?.text || '';
+    setReply(drafts.get(next)?.reply || null);
   }
   room = next;
   const id = ++visit;
@@ -1278,6 +1386,7 @@ function showLogin() {
   showText('friend-note', '');
   clearMessages();
   $('body').value = '';
+  setReply(null);
   $('chat').hidden = true;
   $('welcome').hidden = false;
   document.title = 'Bloodline';
@@ -1626,15 +1735,22 @@ document.addEventListener('visibilitychange', markRead);
 
 $('composer').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const button = $('composer').querySelector('button');
+  const button = $('composer').querySelector('.send');
   const text = $('body').value;
   if (!text.trim() || button.disabled) return;
   button.disabled = true;
+  const answered = replyTo;
   try {
-    const res = await post('/api/rooms/' + room + '/messages', { body: text });
+    const res = await post('/api/rooms/' + room + '/messages', { body: text, reply_to: answered ? answered.id : 0 });
     if (res.status === 401) { showLogin(); return; }
+    if (res.status === 409) {
+      if (replyTo === answered) setReply(null);
+      showText('error', 'The message you’re replying to was deleted. Send again to post yours on its own.');
+      return;
+    }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     if ($('body').value === text) $('body').value = '';
+    if (replyTo === answered) setReply(null);
     typingSent = 0;
     showText('error', '');
   } catch {
@@ -1651,7 +1767,14 @@ $('body').addEventListener('input', () => {
   post('/api/rooms/' + room + '/typing', {}).catch(() => {});
 });
 
+$('reply-original').addEventListener('click', () => goTo(replyTo.id));
+$('reply-cancel').addEventListener('click', () => {
+  setReply(null);
+  $('body').focus();
+});
+
 $('body').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && replyTo && !event.isComposing) setReply(null);
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   $('composer').requestSubmit();

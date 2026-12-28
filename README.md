@@ -65,6 +65,10 @@ The page crops and shrinks photos before sending them, which also leaves out hid
 
 Usernames never change. Display names can repeat, so the `@username` stays beside them.
 
+## Replies
+
+Use the arrow beside a message to reply to it. The reply shows how the original starts, and clicking that goes to it, however old it is. Deleting the original also removes its text from the replies.
+
 ## Rooms
 
 - Open rooms are for everyone with an account. Joining a name that doesn't exist creates one with the first message.

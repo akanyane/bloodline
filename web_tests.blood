@@ -532,6 +532,43 @@ test "people add and remove their own photo" {
     }
 }
 
+priv fn message_of(res: http.TestRes) -> bloodline.store.Message fails { std.json.Bad, std.Malformed } {
+    std.json.decode<bloodline.store.Message>(std.bytes.to_str(res.body)?)?
+}
+
+test "replies quote a message from the same conversation until it's deleted" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory, http.SseHub.Memory(http.SseHubConfig {}), Chat.Live(COST) } {
+        bloodline.store.migrate()?
+        let server = http.TestServer.new()?
+        let ana = cookie_of(send(server, "/api/register", "", credentials("ana", PASSWORD)))
+        let bia = cookie_of(send(server, "/api/register", "", credentials("bia", PASSWORD)))
+        let first = message_of(send(server, "/api/rooms/general/messages", ana, "{\"body\":\"Tea or coffee?\"}"))?
+        assert first.reply_to == 0 && first.quoted_author.is_empty() && first.quoted.is_empty()
+
+        let answer = "{\"body\":\"Tea\",\"reply_to\":${first.id}}"
+        let reply = message_of(send(server, "/api/rooms/general/messages", bia, answer))?
+        assert reply.reply_to == first.id
+        assert reply.quoted_author == "ana"
+        assert reply.quoted == "Tea or coffee?"
+        assert bloodline.store.latest("general")? == [first.clone(), reply.clone()]
+        assert bloodline.store.after("general", first.id)? == [reply.clone()]
+
+        // Text from another conversation can't be quoted here.
+        assert send(server, "/api/rooms/games/messages", bia, answer).status == 409
+        assert send(server, "/api/rooms/general/messages", bia, "{\"body\":\"x\",\"reply_to\":999}").status == 409
+
+        assert remove(server, "/api/rooms/general/messages/${first.id}", ana) == 204
+        let shown = bloodline.store.latest("general")?
+        assert shown.len() == 2
+        assert shown[1].body == "Tea" && shown[1].reply_to == first.id && shown[1].quoted.is_empty()
+        assert send(server, "/api/rooms/general/messages", bia, answer).status == 409
+
+        let long = bloodline.store.add("general", "ana", "é".repeat(400), 1)?
+        let short = bloodline.store.add("general", "bia", "ok", 2, long.id)?
+        assert short.quoted == "é".repeat(160)
+    }
+}
+
 test "history pages both ways and shows the newest page first" {
     provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
         bloodline.store.migrate()?
